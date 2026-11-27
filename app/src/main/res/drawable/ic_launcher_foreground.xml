@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_reshoes_logo_fg_1795689523340"
+        android:drawable="@drawable/ic_reshoes_brand_logo"
         android:gravity="center" />
 </layer-list>

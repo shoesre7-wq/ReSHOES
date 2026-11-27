@@ -193,14 +193,20 @@ interface ReShoesDao {
         OwnerOperatingExpenseEntity::class,
         OwnerFinancialTargetEntity::class,
         FinancialPeriodSnapshotEntity::class,
-        OwnerOtherFinancialEntryEntity::class
+        OwnerOtherFinancialEntryEntity::class,
+        OrderPhotoEntity::class,
+        PrinterReceiptSettingsEntity::class,
+        WhatsAppTemplateEntity::class,
+        WhatsAppMessageLogEntity::class,
+        StageProgressHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
     abstract fun dao(): ReShoesDao
     abstract fun ownerFinancialDao(): OwnerFinancialDao
+    abstract fun posOperationsDao(): PosOperationsDao
 
     companion object {
         @Volatile
@@ -329,6 +335,124 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS order_photos (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        orderId TEXT NOT NULL,
+                        shoeId TEXT,
+                        filePath TEXT NOT NULL,
+                        thumbnailBase64 TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        docType TEXT NOT NULL,
+                        isPrimary INTEGER NOT NULL,
+                        caption TEXT,
+                        uploadedById TEXT NOT NULL,
+                        uploadedByName TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_order_photos_orderId ON order_photos(orderId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_order_photos_shoeId ON order_photos(shoeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS printer_receipt_settings (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        connectionType TEXT NOT NULL,
+                        bluetoothDeviceName TEXT NOT NULL,
+                        bluetoothDeviceAddress TEXT NOT NULL,
+                        paperWidthMm INTEGER NOT NULL,
+                        fontSize TEXT NOT NULL,
+                        marginMm INTEGER NOT NULL,
+                        lineSpacingPx INTEGER NOT NULL,
+                        copies INTEGER NOT NULL,
+                        businessName TEXT NOT NULL,
+                        tagline TEXT NOT NULL,
+                        addressContact TEXT NOT NULL,
+                        receiptTitle TEXT NOT NULL,
+                        policyNotes TEXT NOT NULL,
+                        closingMessage TEXT NOT NULL,
+                        showLogo INTEGER NOT NULL,
+                        showCustomerPhone INTEGER NOT NULL,
+                        showCashierName INTEGER NOT NULL,
+                        showDeadlineEstimate INTEGER NOT NULL,
+                        updatedById TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS whatsapp_templates (
+                        templateKey TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        active INTEGER NOT NULL,
+                        requireAdminApproval INTEGER NOT NULL,
+                        updatedById TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS whatsapp_message_logs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        eventKey TEXT NOT NULL,
+                        orderId TEXT NOT NULL,
+                        orderNumber TEXT NOT NULL,
+                        shoeId TEXT,
+                        stageCode TEXT,
+                        templateKey TEXT NOT NULL,
+                        recipientPhone TEXT NOT NULL,
+                        messageBody TEXT NOT NULL,
+                        attachmentPath TEXT,
+                        status TEXT NOT NULL,
+                        isResend INTEGER NOT NULL,
+                        errorMessage TEXT,
+                        sentById TEXT NOT NULL,
+                        sentByName TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_whatsapp_message_logs_orderId ON whatsapp_message_logs(orderId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_whatsapp_message_logs_eventKey ON whatsapp_message_logs(eventKey)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stage_progress_history (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        orderId TEXT NOT NULL,
+                        orderNumber TEXT NOT NULL,
+                        shoeId TEXT NOT NULL,
+                        shoeCode TEXT NOT NULL,
+                        assignmentId TEXT NOT NULL,
+                        stageCode TEXT NOT NULL,
+                        stageName TEXT NOT NULL,
+                        previousStatus TEXT NOT NULL,
+                        newStatus TEXT NOT NULL,
+                        actorId TEXT NOT NULL,
+                        actorName TEXT NOT NULL,
+                        notes TEXT,
+                        whatsappEventKey TEXT,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stage_progress_history_orderId ON stage_progress_history(orderId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stage_progress_history_shoeId ON stage_progress_history(shoeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stage_progress_history_assignmentId ON stage_progress_history(assignmentId)")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -336,7 +460,7 @@ abstract class ReShoesDatabase : RoomDatabase() {
                     ReShoesDatabase::class.java,
                     "reshoes_technician_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

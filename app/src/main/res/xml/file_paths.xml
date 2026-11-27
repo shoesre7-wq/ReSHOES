@@ -6,7 +6,13 @@
     <cache-path
         name="pdf_reports"
         path="reports/" />
+    <cache-path
+        name="receipt_pdfs"
+        path="receipts/" />
     <files-path
         name="exported_pdfs"
         path="exports/" />
+    <files-path
+        name="order_photos"
+        path="order_photos/" />
 </paths>

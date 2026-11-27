@@ -28,7 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Send
@@ -59,8 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.AssignmentStatus
+import com.example.data.OrderPhoto
 import com.example.data.PhotoType
+import com.example.data.StageProgressHistory
 import com.example.data.Technician
+import com.example.data.WhatsAppDeliveryStatus
 import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
 import com.example.ui.ReShoesUiState
@@ -85,13 +90,30 @@ fun TasksScreen(
     uiState: ReShoesUiState,
     onStartTask: (WorkAssignment) -> Unit,
     onUploadPhoto: (WorkAssignment, PhotoType, String, String) -> Unit,
-    onSubmitToQc: (WorkAssignment, String) -> Unit,
+    onSubmitToQc: (WorkAssignment, String, () -> Unit) -> Unit,
     onReassignTask: (WorkAssignment, Technician, String) -> Unit,
+    onRecordWhatsAppLog: (
+        eventKey: String,
+        orderId: String,
+        orderNumber: String,
+        shoeId: String?,
+        stageCode: String?,
+        templateKey: String,
+        recipientPhone: String,
+        messageBody: String,
+        attachmentPath: String?,
+        status: WhatsAppDeliveryStatus,
+        isResend: Boolean,
+        errorMessage: String?,
+        toastMessage: String?
+    ) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var statusFilter by remember { mutableStateOf("ACTIVE") }
     var selectedAssignmentId by remember { mutableStateOf<String?>(null) }
     var previewPhoto by remember { mutableStateOf<WorkPhoto?>(null) }
+    var previewOrderPhoto by remember { mutableStateOf<Pair<OrderPhoto, String>?>(null) }
+    var stageWhatsAppAssignment by remember { mutableStateOf<WorkAssignment?>(null) }
 
     val myTechId = uiState.loggedInAccount?.linkedTechnicianId
     val scopedAssignments = remember(uiState.activeAssignments, uiState.isTechnician, myTechId) {
@@ -191,9 +213,14 @@ fun TasksScreen(
 
     if (selectedAssignment != null) {
         val taskPhotos = uiState.photos.filter { it.assignmentId == selectedAssignment.id }
+        val orderRefPhotos = uiState.orderPhotos.filter { it.orderId == selectedAssignment.orderId }
+        val primaryOrderPhoto = orderRefPhotos.firstOrNull { it.isPrimary } ?: orderRefPhotos.firstOrNull()
+        val shoeHistory = uiState.stageProgressHistory.filter { it.shoeId == selectedAssignment.shoeId }
         TaskDetailDialog(
             assignment = selectedAssignment,
             photos = taskPhotos,
+            primaryOrderPhoto = primaryOrderPhoto,
+            stageHistory = shoeHistory,
             technicians = uiState.technicians.filter { it.active },
             canReassign = uiState.isManager,
             onDismiss = { selectedAssignmentId = null },
@@ -202,13 +229,22 @@ fun TasksScreen(
                 onUploadPhoto(selectedAssignment, type, base64, caption)
             },
             onSubmitToQc = { notes ->
-                onSubmitToQc(selectedAssignment, notes)
-                selectedAssignmentId = null
+                val submitted = selectedAssignment
+                onSubmitToQc(submitted, notes) {
+                    selectedAssignmentId = null
+                    stageWhatsAppAssignment = submitted
+                }
             },
             onReassign = { tech, reason ->
                 onReassignTask(selectedAssignment, tech, reason)
             },
-            onPhotoClick = { previewPhoto = it }
+            onPhotoClick = { previewPhoto = it },
+            onOrderPhotoClick = { photo ->
+                previewOrderPhoto = photo to selectedAssignment.orderNumber
+            },
+            onOpenStageWhatsApp = {
+                stageWhatsAppAssignment = selectedAssignment
+            }
         )
     }
 
@@ -216,6 +252,29 @@ fun TasksScreen(
         FullScreenPhotoDialog(
             photo = previewPhoto!!,
             onDismiss = { previewPhoto = null }
+        )
+    }
+
+    previewOrderPhoto?.let { (photo, orderNum) ->
+        OrderPhotoFullScreenDialog(
+            photo = photo,
+            orderNumber = orderNum,
+            onDismiss = { previewOrderPhoto = null }
+        )
+    }
+
+    stageWhatsAppAssignment?.let { asg ->
+        val parentOrder = uiState.orders.firstOrNull { it.id == asg.orderId }
+        val parentShoe = uiState.shoes.firstOrNull { it.id == asg.shoeId }
+        StageWhatsAppUpdateDialog(
+            assignment = asg,
+            order = parentOrder,
+            shoe = parentShoe,
+            uiState = uiState,
+            isFinalApproved = asg.status == AssignmentStatus.APPROVED.name &&
+                parentShoe?.status == com.example.data.ShoeStatus.COMPLETED.name,
+            onRecordWhatsAppLog = onRecordWhatsAppLog,
+            onDismiss = { stageWhatsAppAssignment = null }
         )
     }
 }
@@ -310,6 +369,8 @@ private fun TaskListCard(
 private fun TaskDetailDialog(
     assignment: WorkAssignment,
     photos: List<WorkPhoto>,
+    primaryOrderPhoto: OrderPhoto?,
+    stageHistory: List<StageProgressHistory>,
     technicians: List<Technician>,
     canReassign: Boolean,
     onDismiss: () -> Unit,
@@ -317,7 +378,9 @@ private fun TaskDetailDialog(
     onUploadPhoto: (PhotoType, String, String) -> Unit,
     onSubmitToQc: (String) -> Unit,
     onReassign: (Technician, String) -> Unit,
-    onPhotoClick: (WorkPhoto) -> Unit
+    onPhotoClick: (WorkPhoto) -> Unit,
+    onOrderPhotoClick: (OrderPhoto) -> Unit,
+    onOpenStageWhatsApp: () -> Unit
 ) {
     val context = LocalContext.current
     var workNotes by remember(assignment.id) { mutableStateOf(assignment.workNotes ?: "") }
@@ -433,6 +496,39 @@ private fun TaskDetailDialog(
                     }
                 }
 
+                // Initial POS Order Shoe Reference Photo
+                Surface(
+                    color = AppColors.SurfaceSecondary,
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    border = BorderStroke(1.dp, AppColors.BorderDefault),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OrderPhotoThumbnailBox(
+                            photo = primaryOrderPhoto,
+                            size = 56.dp,
+                            onClick = primaryOrderPhoto?.let { p -> { onOrderPhotoClick(p) } }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Referensi Foto Kondisi Awal POS",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AppColors.TextPrimary
+                            )
+                            Text(
+                                text = if (primaryOrderPhoto != null) "Ketuk thumbnail untuk memperbesar foto kondisi awal sepatu."
+                                else "Foto awal tidak tersedia untuk order lama.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextMuted
+                            )
+                        }
+                    }
+                }
+
                 // Required Photo Checklist
                 Surface(
                     color = AppColors.SurfaceSecondary,
@@ -528,6 +624,52 @@ private fun TaskDetailDialog(
                     shape = RoundedCornerShape(AppRadius.Lg),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // WhatsApp Stage Notification Trigger (Decoupled from task save)
+                SecondaryButton(
+                    text = "Kirim Update Tahap via WhatsApp",
+                    icon = Icons.Outlined.Chat,
+                    onClick = onOpenStageWhatsApp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("task_send_stage_wa_button")
+                )
+
+                if (stageHistory.isNotEmpty()) {
+                    Surface(
+                        color = AppColors.SurfaceSecondary,
+                        shape = RoundedCornerShape(AppRadius.Md),
+                        border = BorderStroke(1.dp, AppColors.BorderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = AppColors.TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Riwayat Tahap Sepatu (${stageHistory.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AppColors.TextPrimary
+                                )
+                            }
+                            stageHistory.take(4).forEach { h ->
+                                Text(
+                                    text = "• ${h.stageName}: ${h.previousStatus} -> ${h.newStatus} (${h.actorName}, ${Formatters.formatDateTime(h.createdAt)})",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = AppColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (canReassign && technicians.size > 1 && assignment.status != AssignmentStatus.APPROVED.name) {
                     TextButton(

@@ -1,8 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,13 +36,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -57,21 +73,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.data.NewShoeInput
 import com.example.data.Order
 import com.example.data.OrderPaymentStatus
+import com.example.data.OrderPhoto
 import com.example.data.OrderSource
+import com.example.data.PendingOrderPhoto
 import com.example.data.PosOrderBillingInput
 import com.example.data.ReShoesMasterCatalog
 import com.example.data.ServiceCode
 import com.example.data.ServiceStageConfig
 import com.example.data.ServiceTemplate
 import com.example.data.Shoe
+import com.example.data.WhatsAppDeliveryStatus
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrimaryButton
@@ -87,6 +112,8 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
+import java.io.File
 
 @Composable
 fun OrdersScreen(
@@ -94,16 +121,54 @@ fun OrdersScreen(
     onOpenNewOrder: () -> Unit,
     onRecordOrderPayment: (Order, Long, String, () -> Unit) -> Unit,
     onUpdateShoeFinancials: (Shoe, Long, Long, () -> Unit) -> Unit,
+    onAddPhotosToOrder: (Context, Order, List<PendingOrderPhoto>) -> Unit,
+    onRecordWhatsAppLog: (
+        eventKey: String,
+        orderId: String,
+        orderNumber: String,
+        shoeId: String?,
+        stageCode: String?,
+        templateKey: String,
+        recipientPhone: String,
+        messageBody: String,
+        attachmentPath: String?,
+        status: WhatsAppDeliveryStatus,
+        isResend: Boolean,
+        errorMessage: String?,
+        toastMessage: String?
+    ) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
+    val context = LocalContext.current
 
     var searchQuery by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
     var selectedQrShoe by remember { mutableStateOf<Shoe?>(null) }
     var paymentOrder by remember { mutableStateOf<Order?>(null) }
     var editingFinancialShoe by remember { mutableStateOf<Shoe?>(null) }
+    var receiptDialogOrder by remember { mutableStateOf<Order?>(null) }
+    var fullScreenPhotoPair by remember { mutableStateOf<Pair<OrderPhoto, String>?>(null) }
+    var targetOrderForAddPhoto by remember { mutableStateOf<Order?>(null) }
+
+    val addPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val target = targetOrderForAddPhoto
+        if (uri != null && target != null) {
+            val res = OrderPhotoStorage.validateAndPrepareFromUri(
+                context = context,
+                uri = uri,
+                isPrimary = uiState.orderPhotos.none { it.orderId == target.id },
+                caption = "Foto Tambahan Order ${target.orderNumber}"
+            )
+            if (res is OrderPhotoStorage.ValidationResult.Valid) {
+                onAddPhotosToOrder(context.applicationContext, target, listOf(res.photo))
+            }
+        }
+        targetOrderForAddPhoto = null
+    }
 
     val displayedOrders = remember(uiState.orders, searchQuery, showArchived) {
         uiState.orders
@@ -227,6 +292,9 @@ fun OrdersScreen(
                     val orderShoes = remember(uiState.shoes, order.id) {
                         uiState.shoes.filter { it.orderId == order.id }
                     }
+                    val orderPhotos = remember(uiState.orderPhotos, order.id) {
+                        uiState.orderPhotos.filter { it.orderId == order.id }
+                    }
                     ReShoesCard(
                         containerColor = AppColors.SurfacePrimary,
                         borderColor = AppColors.BorderDefault,
@@ -266,6 +334,62 @@ fun OrdersScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AppColors.TextSecondary
                             )
+                        }
+
+                        // Order Shoe Photos Strip (with safe fallback for legacy orders)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            if (orderPhotos.isEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    OrderPhotoThumbnailBox(photo = null, size = 48.dp)
+                                    Text(
+                                        text = "Foto kondisi awal belum tersedia (order lama)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AppColors.TextMuted
+                                    )
+                                }
+                            } else {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    items(orderPhotos, key = { it.id }) { p ->
+                                        OrderPhotoThumbnailBox(
+                                            photo = p,
+                                            size = 52.dp,
+                                            onClick = { fullScreenPhotoPair = p to order.orderNumber }
+                                        )
+                                    }
+                                }
+                            }
+                            if (uiState.isManager && !order.archived) {
+                                Spacer(Modifier.width(6.dp))
+                                IconButton(
+                                    onClick = {
+                                        targetOrderForAddPhoto = order
+                                        addPhotoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .size(AppComponentSize.MinTouchTarget)
+                                        .testTag("order_add_photo_${order.orderNumber}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AddAPhoto,
+                                        contentDescription = "Tambah foto ${order.orderNumber}",
+                                        tint = AppColors.PrimaryHover
+                                    )
+                                }
+                            }
                         }
 
                         // POS Billing & Accrual Recognition Summary Strip
@@ -330,6 +454,17 @@ fun OrdersScreen(
                                             modifier = Modifier.testTag("order_pay_${order.orderNumber}")
                                         )
                                     }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    SecondaryButton(
+                                        text = "Kwitansi & WA",
+                                        icon = Icons.Outlined.Print,
+                                        onClick = { receiptDialogOrder = order },
+                                        modifier = Modifier.testTag("order_receipt_${order.orderNumber}")
+                                    )
                                 }
                             }
                         }
@@ -437,6 +572,25 @@ fun OrdersScreen(
                     editingFinancialShoe = null
                 }
             }
+        )
+    }
+
+    receiptDialogOrder?.let { ord ->
+        OrderReceiptAndWhatsAppDialog(
+            order = ord,
+            shoes = uiState.shoes.filter { it.orderId == ord.id },
+            orderPhotos = uiState.orderPhotos.filter { it.orderId == ord.id },
+            uiState = uiState,
+            onRecordWhatsAppLog = onRecordWhatsAppLog,
+            onDismiss = { receiptDialogOrder = null }
+        )
+    }
+
+    fullScreenPhotoPair?.let { (photo, orderNum) ->
+        OrderPhotoFullScreenDialog(
+            photo = photo,
+            orderNumber = orderNum,
+            onDismiss = { fullScreenPhotoPair = null }
         )
     }
 }
@@ -597,8 +751,9 @@ private fun EditShoeFinancialsDialog(
 @Composable
 fun CreateOrderDialog(
     onDismiss: () -> Unit,
-    onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput) -> Unit
+    onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput, Context, List<PendingOrderPhoto>) -> Unit
 ) {
+    val context = LocalContext.current
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
     var orderNotes by remember { mutableStateOf("") }
@@ -611,6 +766,67 @@ fun CreateOrderDialog(
     var paymentMethod by remember { mutableStateOf("QRIS") }
     val catalogGroups = remember { ReShoesMasterCatalog.items.map { it.groupName }.distinct() }
     var selectedCatalogGroup by remember { mutableStateOf(catalogGroups.first()) }
+
+    val pendingPhotos = remember { mutableStateListOf<PendingOrderPhoto>() }
+    var photoStatusText by remember { mutableStateOf("Belum diunggah (wajib min. 1 foto sepatu)") }
+    var photoErrorText by remember { mutableStateOf<String?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun handleIncomingPhotoUri(uri: Uri) {
+        photoStatusText = "Memvalidasi foto..."
+        photoErrorText = null
+        when (
+            val res = OrderPhotoStorage.validateAndPrepareFromUri(
+                context = context,
+                uri = uri,
+                isPrimary = pendingPhotos.isEmpty(),
+                caption = "Kondisi Awal Sepatu #${pendingPhotos.size + 1}"
+            )
+        ) {
+            is OrderPhotoStorage.ValidationResult.Valid -> {
+                pendingPhotos.add(res.photo)
+                photoStatusText = "Siap (${pendingPhotos.size} foto tervalidasi)"
+                photoErrorText = null
+            }
+            is OrderPhotoStorage.ValidationResult.Invalid -> {
+                photoErrorText = res.message
+                photoStatusText = if (pendingPhotos.isEmpty()) "Gagal mengunggah foto" else "Siap (${pendingPhotos.size} foto)"
+            }
+        }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) handleIncomingPhotoUri(uri)
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            handleIncomingPhotoUri(uri)
+        }
+    }
+
+    fun launchCameraForOrder() {
+        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+        val file = File(dir, "order_cam_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraForOrder()
+        } else {
+            photoErrorText = "Izin kamera ditolak. Silakan gunakan tombol Galeri untuk memilih foto sepatu."
+        }
+    }
 
     val shoes = remember {
         val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.DEEP_CLEAN)
@@ -1015,6 +1231,168 @@ fun CreateOrderDialog(
                     }
                 }
 
+                HorizontalDivider(color = AppColors.DividerSubtle)
+
+                // Mandatory Shoe Photo Section (Camera + Zero-Permission Photo Picker)
+                Surface(
+                    color = AppColors.SurfaceSecondary,
+                    shape = RoundedCornerShape(AppRadius.Card),
+                    border = BorderStroke(
+                        1.dp,
+                        if (pendingPhotos.isEmpty()) AppColors.Warning.copy(alpha = 0.55f) else AppColors.Success.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Foto Sepatu (Wajib *)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = AppColors.TextPrimary
+                            )
+                            StatusBadge(
+                                status = if (pendingPhotos.isEmpty()) "REWORK" else "APPROVED",
+                                labelOverride = if (pendingPhotos.isEmpty()) "Wajib" else "${pendingPhotos.size} Foto"
+                            )
+                        }
+                        Text(
+                            text = photoStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (pendingPhotos.isEmpty()) AppColors.Warning else AppColors.Success
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecondaryButton(
+                                text = "Kamera",
+                                icon = Icons.Outlined.CameraAlt,
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) launchCameraForOrder()
+                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("create_order_camera_button")
+                            )
+                            SecondaryButton(
+                                text = "Galeri",
+                                icon = Icons.Outlined.PhotoLibrary,
+                                onClick = {
+                                    galleryPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("create_order_gallery_button")
+                            )
+                        }
+                        if (photoErrorText != null) {
+                            Text(
+                                text = photoErrorText!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.Error
+                            )
+                        }
+                        if (pendingPhotos.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(pendingPhotos, key = { it.localId }) { item ->
+                                    val bmp = remember(item.localId, item.thumbnailBase64) {
+                                        Formatters.decodeBase64ToBitmap(item.thumbnailBase64)
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(72.dp)
+                                                .clip(RoundedCornerShape(AppRadius.Md))
+                                                .background(AppColors.SurfacePrimary)
+                                                .border(
+                                                    width = if (item.isPrimary) 2.dp else 1.dp,
+                                                    color = if (item.isPrimary) AppColors.Primary else AppColors.BorderDefault,
+                                                    shape = RoundedCornerShape(AppRadius.Md)
+                                                )
+                                        ) {
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = item.caption,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val wasPrimary = item.isPrimary
+                                                    pendingPhotos.removeAll { it.localId == item.localId }
+                                                    if (wasPrimary && pendingPhotos.isNotEmpty()) {
+                                                        pendingPhotos[0] = pendingPhotos[0].copy(isPrimary = true)
+                                                    }
+                                                    photoStatusText = if (pendingPhotos.isEmpty()) {
+                                                        "Belum diunggah (wajib min. 1 foto sepatu)"
+                                                    } else {
+                                                        "Siap (${pendingPhotos.size} foto tervalidasi)"
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(24.dp)
+                                                    .background(AppColors.Background.copy(alpha = 0.78f), CircleShape)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Hapus foto",
+                                                    tint = AppColors.Error,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    for (i in pendingPhotos.indices) {
+                                                        pendingPhotos[i] = pendingPhotos[i].copy(
+                                                            isPrimary = pendingPhotos[i].localId == item.localId
+                                                        )
+                                                    }
+                                                }
+                                                .padding(top = 2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (item.isPrimary) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                                                contentDescription = "Jadikan foto utama",
+                                                tint = if (item.isPrimary) AppColors.Warning else AppColors.TextMuted,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = if (item.isPrimary) "Utama" else "Pilih",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                color = if (item.isPrimary) AppColors.PrimaryHover else AppColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Format: JPG/PNG/WebP • Maks 5 MB/foto • Disimpan aman di penyimpanan privat aplikasi.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.TextMuted
+                        )
+                    }
+                }
+
                 if (validationError != null) {
                     Text(
                         text = validationError ?: "",
@@ -1037,6 +1415,10 @@ fun CreateOrderDialog(
                         validationError = "Merk untuk setiap sepatu wajib diisi."
                         return@PrimaryButton
                     }
+                    if (pendingPhotos.isEmpty()) {
+                        validationError = "Minimal 1 foto kondisi awal sepatu wajib diunggah sebelum menyimpan order."
+                        return@PrimaryButton
+                    }
                     val deadlineMillis = System.currentTimeMillis() + deadlineDays * 24L * 3600L * 1000L
                     onCreateOrder(
                         trimmedName,
@@ -1051,7 +1433,9 @@ fun CreateOrderDialog(
                             amountPaidRp = amountPaidRp,
                             paymentMethod = paymentMethod,
                             orderSource = orderSource
-                        )
+                        ),
+                        context.applicationContext,
+                        pendingPhotos.toList()
                     )
                 },
                 modifier = Modifier.testTag("confirm_create_order_button")

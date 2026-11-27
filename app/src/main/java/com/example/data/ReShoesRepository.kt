@@ -1,24 +1,29 @@
 package com.example.data
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.JsonCodec
 import com.example.data.local.OrderEntity
+import com.example.data.local.OrderPhotoEntity
 import com.example.data.local.PinAccountEntity
 import com.example.data.local.QcInspectionEntity
 import com.example.data.local.ReShoesDatabase
 import com.example.data.local.ServiceTemplateEntity
 import com.example.data.local.ShoeEntity
+import com.example.data.local.StageProgressHistoryEntity
 import com.example.data.local.SystemSettingsEntity
 import com.example.data.local.TechnicianEarningEntity
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.WorkAssignmentEntity
 import com.example.data.local.WorkPhotoEntity
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -342,7 +347,7 @@ class ReShoesRepository(
         )
     }
 
-    // --- Orders & Shoes Creation (POS Integrated) ---
+    // --- Orders & Shoes Creation (POS Integrated + Atomic Mandatory Shoe Photos) ---
     suspend fun createOrderWithShoes(
         actor: PinAccount,
         customerName: String,
@@ -351,7 +356,10 @@ class ReShoesRepository(
         deadlineMillis: Long,
         shoeInputs: List<NewShoeInput>,
         activeTemplates: List<ServiceTemplate>,
-        billing: PosOrderBillingInput = PosOrderBillingInput()
+        billing: PosOrderBillingInput = PosOrderBillingInput(),
+        appContext: Context? = null,
+        initialPhotos: List<PendingOrderPhoto> = emptyList(),
+        requireInitialPhoto: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
@@ -359,6 +367,14 @@ class ReShoesRepository(
             }
             require(customerName.isNotBlank()) { "Nama pelanggan wajib diisi." }
             require(shoeInputs.isNotEmpty()) { "Minimal 1 pasang sepatu wajib ditambahkan." }
+            if (requireInitialPhoto) {
+                require(initialPhotos.isNotEmpty()) {
+                    "Minimal 1 foto kondisi awal sepatu wajib dilampirkan sebelum menyimpan order."
+                }
+                require(appContext != null) {
+                    "Penyimpanan foto perangkat tidak tersedia untuk memproses foto order."
+                }
+            }
 
             val now = System.currentTimeMillis()
             var createdOrderNumber = ""
@@ -519,12 +535,55 @@ class ReShoesRepository(
                 dao.upsertShoes(shoeEntities)
                 dao.upsertAssignments(assignmentEntities)
 
+                // Atomically persist validated shoe photos to private app storage and link metadata in Room.
+                // Any storage error throws inside withTransaction so Room rolls back and prevents orphan orders.
+                if (initialPhotos.isNotEmpty() && appContext != null) {
+                    val writtenFiles = mutableListOf<File>()
+                    try {
+                        val hasExplicitPrimary = initialPhotos.any { it.isPrimary }
+                        val photoEntities = initialPhotos.mapIndexed { photoIdx, pending ->
+                            val photoId = newId("oph")
+                            val savedPath = OrderPhotoStorage.persistToPrivateStorage(
+                                context = appContext,
+                                orderId = orderId,
+                                photoId = photoId,
+                                jpegBytes = pending.jpegBytes
+                            )
+                            writtenFiles.add(File(savedPath))
+                            val targetShoeId = pending.targetShoeIndex
+                                ?.let { shoeEntities.getOrNull(it)?.id }
+                                ?: shoeEntities.firstOrNull()?.id
+                            OrderPhotoEntity(
+                                id = photoId,
+                                orderId = orderId,
+                                shoeId = targetShoeId,
+                                filePath = savedPath,
+                                thumbnailBase64 = pending.thumbnailBase64,
+                                mimeType = pending.mimeType,
+                                fileSizeBytes = pending.fileSizeBytes,
+                                docType = OrderPhotoDocType.INITIAL_CONDITION.name,
+                                isPrimary = if (hasExplicitPrimary) pending.isPrimary else (photoIdx == 0),
+                                caption = pending.caption.ifBlank { "Kondisi Awal $orderNumber" },
+                                uploadedById = actor.id,
+                                uploadedByName = actor.displayName,
+                                createdAt = now + photoIdx
+                            )
+                        }
+                        db.posOperationsDao().insertOrderPhotos(photoEntities)
+                    } catch (e: Exception) {
+                        writtenFiles.forEach { runCatching { it.delete() } }
+                        throw IllegalStateException(
+                            "Penyimpanan foto wajib gagal (${e.localizedMessage ?: "error storage"}). Order dibatalkan agar tidak ada transaksi tanpa foto."
+                        )
+                    }
+                }
+
                 recordAudit(
                     actor = actor,
                     action = "ORDER_CREATED",
                     entityType = "orders",
                     entityId = orderId,
-                    details = "Order POS $orderNumber untuk ${customerName.trim()} (${shoeInputs.size} sepatu, Tagihan ${Formatters.formatRupiah(totalBillRp)}, Bayar ${Formatters.formatRupiah(paidNowRp)} [$payStatus]) dibuat"
+                    details = "Order POS $orderNumber untuk ${customerName.trim()} (${shoeInputs.size} sepatu, ${initialPhotos.size} foto, Tagihan ${Formatters.formatRupiah(totalBillRp)}, Bayar ${Formatters.formatRupiah(paidNowRp)} [$payStatus]) dibuat"
                 )
             }
             createdOrderNumber
@@ -713,6 +772,25 @@ class ReShoesRepository(
                     dao.getShoeById(fresh.shoeId)?.let { shoe ->
                         dao.upsertShoe(shoe.copy(status = ShoeStatus.IN_PROGRESS.name, updatedAt = now))
                     }
+                    db.posOperationsDao().insertStageProgressHistory(
+                        StageProgressHistoryEntity(
+                            id = newId("sthist"),
+                            orderId = fresh.orderId,
+                            orderNumber = fresh.orderNumber,
+                            shoeId = fresh.shoeId,
+                            shoeCode = fresh.shoeCode,
+                            assignmentId = fresh.id,
+                            stageCode = fresh.stageCode,
+                            stageName = fresh.stageName,
+                            previousStatus = fresh.status,
+                            newStatus = AssignmentStatus.IN_PROGRESS.name,
+                            actorId = actor.id,
+                            actorName = actor.displayName,
+                            notes = "Teknisi memulai pengerjaan tahap ${fresh.stageName}",
+                            whatsappEventKey = null,
+                            createdAt = now
+                        )
+                    )
                     recordAudit(
                         actor = actor,
                         action = "TASK_STARTED",
@@ -793,6 +871,25 @@ class ReShoesRepository(
                 dao.getShoeById(fresh.shoeId)?.let { shoe ->
                     dao.upsertShoe(shoe.copy(status = ShoeStatus.PENDING_QC.name, updatedAt = now))
                 }
+                db.posOperationsDao().insertStageProgressHistory(
+                    StageProgressHistoryEntity(
+                        id = newId("sthist"),
+                        orderId = fresh.orderId,
+                        orderNumber = fresh.orderNumber,
+                        shoeId = fresh.shoeId,
+                        shoeCode = fresh.shoeCode,
+                        assignmentId = fresh.id,
+                        stageCode = fresh.stageCode,
+                        stageName = fresh.stageName,
+                        previousStatus = fresh.status,
+                        newStatus = AssignmentStatus.PENDING_QC.name,
+                        actorId = actor.id,
+                        actorName = actor.displayName,
+                        notes = workNotes.trim().ifBlank { "Tahap ${fresh.stageName} selesai & dikirim ke QC" },
+                        whatsappEventKey = null,
+                        createdAt = now
+                    )
+                )
                 recordAudit(
                     actor = actor,
                     action = "TASK_SUBMITTED_QC",
@@ -888,6 +985,26 @@ class ReShoesRepository(
                         notes = notes.trim().ifBlank { null },
                         rejectionReason = if (approved) null else rejectionReason.trim(),
                         evidencePhotoId = evidencePhotoId,
+                        createdAt = now
+                    )
+                )
+
+                db.posOperationsDao().insertStageProgressHistory(
+                    StageProgressHistoryEntity(
+                        id = newId("sthist"),
+                        orderId = fresh.orderId,
+                        orderNumber = fresh.orderNumber,
+                        shoeId = fresh.shoeId,
+                        shoeCode = fresh.shoeCode,
+                        assignmentId = fresh.id,
+                        stageCode = fresh.stageCode,
+                        stageName = fresh.stageName,
+                        previousStatus = fresh.status,
+                        newStatus = if (approved) AssignmentStatus.APPROVED.name else AssignmentStatus.REWORK.name,
+                        actorId = actor.id,
+                        actorName = inspectorName,
+                        notes = if (approved) notes.trim().ifBlank { "QC Disetujui" } else "Rework: ${rejectionReason.trim()}",
+                        whatsappEventKey = null,
                         createdAt = now
                     )
                 )

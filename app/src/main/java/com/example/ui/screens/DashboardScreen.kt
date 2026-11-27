@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Verified
@@ -134,10 +135,10 @@ fun DashboardScreen(
                     }
                     Spacer(Modifier.width(AppSpacing.Sm))
                     Image(
-                        painter = painterResource(id = R.drawable.ic_reshoes_logo_fg_1795689523340),
+                        painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                         contentDescription = "Logo ReShoes",
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(AppRadius.Lg))
                             .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg))
                     )
@@ -451,6 +452,15 @@ fun DashboardScreen(
                             icon = Icons.Outlined.Tune,
                             modifier = Modifier.weight(1f).testTag("hub_audit"),
                             onClick = { onNavigateRoute("audit_profile") }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickModuleTile(
+                            title = "Printer & WA",
+                            subtitle = "${uiState.printerReceiptSettings.paperWidthMm}mm • ${uiState.whatsAppTemplates.size} tpl",
+                            icon = Icons.Outlined.Print,
+                            modifier = Modifier.fillMaxWidth().testTag("hub_printer_whatsapp"),
+                            onClick = { onNavigateRoute("pos_printer_whatsapp") }
                         )
                     }
                 }

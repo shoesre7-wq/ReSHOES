@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppRole
@@ -15,6 +16,7 @@ import com.example.data.OperatingExpense
 import com.example.data.OpexCategoryCode
 import com.example.data.OpexStatus
 import com.example.data.Order
+import com.example.data.OrderPhoto
 import com.example.data.OtherFinancialEntry
 import com.example.data.OtherFinancialType
 import com.example.data.OwnerExpenseCategory
@@ -24,9 +26,12 @@ import com.example.data.PaidStatus
 import com.example.data.Payroll
 import com.example.data.PayrollPayment
 import com.example.data.PayrollStatus
+import com.example.data.PendingOrderPhoto
 import com.example.data.PhotoType
 import com.example.data.PinAccount
+import com.example.data.PosOperationsRepository
 import com.example.data.PosOrderBillingInput
+import com.example.data.PrinterReceiptSettings
 import com.example.data.QcInspection
 import com.example.data.ReShoesFinanceRepository
 import com.example.data.ReShoesRepository
@@ -34,9 +39,13 @@ import com.example.data.ServiceStageConfig
 import com.example.data.ServiceTemplate
 import com.example.data.Shoe
 import com.example.data.ShoeStatus
+import com.example.data.StageProgressHistory
 import com.example.data.SystemSettings
 import com.example.data.Technician
 import com.example.data.TechnicianEarning
+import com.example.data.WhatsAppDeliveryStatus
+import com.example.data.WhatsAppMessageLog
+import com.example.data.WhatsAppTemplate
 import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
 import com.example.domain.AiNarrativeUiState
@@ -118,7 +127,14 @@ data class ReShoesUiState(
     val selectedFinancialFilter: FinancialPeriodFilter = FinancialPeriodFilter.THIS_MONTH,
     val customFinancialStartMillis: Long? = null,
     val customFinancialEndMillis: Long? = null,
-    val aiNarrativeState: AiNarrativeUiState = AiNarrativeUiState.Idle
+    val aiNarrativeState: AiNarrativeUiState = AiNarrativeUiState.Idle,
+    // Additive POS Photo, Thermal Printer/Receipt, WhatsApp & Stage History State
+    val orderPhotos: List<OrderPhoto> = emptyList(),
+    val printerReceiptSettings: PrinterReceiptSettings = PrinterReceiptSettings(),
+    val whatsAppTemplates: List<WhatsAppTemplate> = emptyList(),
+    val whatsAppMessageLogs: List<WhatsAppMessageLog> = emptyList(),
+    val stageProgressHistory: List<StageProgressHistory> = emptyList(),
+    val recentlyCreatedOrderNumber: String? = null
 ) {
     val currentUserId: String get() = loggedInAccount?.id ?: ""
     val currentUserName: String get() = loggedInAccount?.displayName ?: "ReShoes User"
@@ -240,6 +256,7 @@ class ReShoesViewModel(
 
     private val financeRepo = ReShoesFinanceRepository(repository)
     private val ownerFinanceRepo = OwnerFinancialRepository(repository)
+    private val posOpsRepo = PosOperationsRepository(repository)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
     private var aiAnalysisJob: Job? = null
 
@@ -266,6 +283,7 @@ class ReShoesViewModel(
                 }
             }
             ownerFinanceRepo.ensureOwnerFinancialMasterInitialized()
+            posOpsRepo.ensureDefaultsSeeded()
             startObservers()
         }
     }
@@ -341,6 +359,23 @@ class ReShoesViewModel(
         }
         observeFlow(ownerFinanceRepo.observeOtherFinancialEntries()) { list ->
             _uiState.update { it.copy(otherFinancialEntries = list) }
+        }
+        observeFlow(posOpsRepo.observeOrderPhotos()) { list ->
+            _uiState.update { it.copy(orderPhotos = list) }
+        }
+        observeFlow(posOpsRepo.observePrinterReceiptSettings()) { cfg ->
+            if (cfg != null) {
+                _uiState.update { it.copy(printerReceiptSettings = cfg) }
+            }
+        }
+        observeFlow(posOpsRepo.observeWhatsAppTemplates()) { list ->
+            _uiState.update { it.copy(whatsAppTemplates = list) }
+        }
+        observeFlow(posOpsRepo.observeWhatsAppMessageLogs()) { list ->
+            _uiState.update { it.copy(whatsAppMessageLogs = list) }
+        }
+        observeFlow(posOpsRepo.observeStageProgressHistory()) { list ->
+            _uiState.update { it.copy(stageProgressHistory = list) }
         }
     }
 
@@ -496,13 +531,19 @@ class ReShoesViewModel(
         deadlineMillis: Long,
         shoeInputs: List<NewShoeInput>,
         billing: PosOrderBillingInput = PosOrderBillingInput(),
-        onSuccess: () -> Unit = {}
+        appContext: Context? = null,
+        initialPhotos: List<PendingOrderPhoto> = emptyList(),
+        onSuccess: (String) -> Unit = {}
     ) {
         val actor = requireActor() ?: return
         launchAction(
             successMsg = { num ->
-                onSuccess()
-                "Order POS $num berhasil dibuat & terhubung ke antrean produksi!"
+                val orderNum = (num as? String).orEmpty()
+                if (orderNum.isNotBlank()) {
+                    _uiState.update { it.copy(recentlyCreatedOrderNumber = orderNum) }
+                    onSuccess(orderNum)
+                }
+                "Order POS $orderNum berhasil dibuat beserta foto kondisi awal!"
             }
         ) {
             repository.createOrderWithShoes(
@@ -513,8 +554,95 @@ class ReShoesViewModel(
                 deadlineMillis = deadlineMillis,
                 shoeInputs = shoeInputs,
                 activeTemplates = _uiState.value.serviceTemplates,
-                billing = billing
+                billing = billing,
+                appContext = appContext,
+                initialPhotos = initialPhotos,
+                requireInitialPhoto = true
             )
+        }
+    }
+
+    fun clearRecentlyCreatedOrderNumber() {
+        _uiState.update { it.copy(recentlyCreatedOrderNumber = null) }
+    }
+
+    fun addPhotosToOrder(
+        context: Context,
+        order: Order,
+        shoeId: String?,
+        pendingPhotos: List<PendingOrderPhoto>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        launchAction(
+            successMsg = { count ->
+                onSuccess()
+                "$count foto berhasil ditambahkan ke ${order.orderNumber}"
+            }
+        ) {
+            posOpsRepo.addPhotosToExistingOrder(context, actor, order.id, order.orderNumber, shoeId, pendingPhotos)
+        }
+    }
+
+    fun savePrinterReceiptSettings(settings: PrinterReceiptSettings, onSuccess: () -> Unit = {}) {
+        val actor = requireActor() ?: return
+        launchAction(
+            successMsg = {
+                onSuccess()
+                "Pengaturan printer & template kwitansi berhasil disimpan"
+            }
+        ) {
+            posOpsRepo.savePrinterReceiptSettings(actor, settings)
+        }
+    }
+
+    fun saveWhatsAppTemplate(template: WhatsAppTemplate, onSuccess: () -> Unit = {}) {
+        val actor = requireActor() ?: return
+        launchAction(
+            successMsg = {
+                onSuccess()
+                "Template WhatsApp '${template.title}' berhasil disimpan"
+            }
+        ) {
+            posOpsRepo.saveWhatsAppTemplate(actor, template)
+        }
+    }
+
+    fun recordWhatsAppMessageLog(
+        eventKey: String,
+        orderId: String,
+        orderNumber: String,
+        shoeId: String?,
+        stageCode: String?,
+        templateKey: String,
+        recipientPhone: String,
+        messageBody: String,
+        attachmentPath: String?,
+        status: WhatsAppDeliveryStatus,
+        isResend: Boolean,
+        errorMessage: String? = null,
+        toastMessage: String? = null
+    ) {
+        val actor = requireActor() ?: return
+        viewModelScope.launch {
+            posOpsRepo.recordWhatsAppLog(
+                actor = actor,
+                eventKey = eventKey,
+                orderId = orderId,
+                orderNumber = orderNumber,
+                shoeId = shoeId,
+                stageCode = stageCode,
+                templateKey = templateKey,
+                recipientPhone = recipientPhone,
+                messageBody = messageBody,
+                attachmentPath = attachmentPath,
+                status = status,
+                isResend = isResend,
+                errorMessage = errorMessage
+            )
+            if (!toastMessage.isNullOrBlank()) {
+                _snackbar.tryEmit(toastMessage)
+            }
         }
     }
 

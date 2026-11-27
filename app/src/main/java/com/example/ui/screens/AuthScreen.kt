@@ -138,10 +138,10 @@ fun AuthScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_reshoes_logo_fg_1795689523340),
+                            painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                             contentDescription = "Logo ReShoes",
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(AppRadius.Lg))
                                 .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg))
                         )

@@ -89,6 +89,8 @@ import com.example.ui.screens.CreateOrderDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.OrdersScreen
+import com.example.ui.screens.OrderReceiptAndWhatsAppDialog
+import com.example.ui.screens.PosPrinterWhatsAppScreen
 import com.example.ui.screens.QualityControlScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ServicesScreen
@@ -437,11 +439,28 @@ private fun ReShoesAppRoot() {
                                 onUploadPhoto = { assignment, type, base64, caption ->
                                     viewModel.uploadWorkPhoto(assignment, type, base64, caption)
                                 },
-                                onSubmitToQc = { assignment, notes ->
-                                    viewModel.submitToQc(assignment, notes)
+                                onSubmitToQc = { assignment, notes, onDone ->
+                                    viewModel.submitToQc(assignment, notes, onDone)
                                 },
                                 onReassignTask = { assignment, newTech, reason ->
                                     viewModel.reassignAssignment(assignment, newTech, reason)
+                                },
+                                onRecordWhatsAppLog = { eventKey, orderId, orderNumber, shoeId, stageCode, templateKey, recipientPhone, messageBody, attachmentPath, status, isResend, errorMessage, toastMessage ->
+                                    viewModel.recordWhatsAppMessageLog(
+                                        eventKey = eventKey,
+                                        orderId = orderId,
+                                        orderNumber = orderNumber,
+                                        shoeId = shoeId,
+                                        stageCode = stageCode,
+                                        templateKey = templateKey,
+                                        recipientPhone = recipientPhone,
+                                        messageBody = messageBody,
+                                        attachmentPath = attachmentPath,
+                                        status = status,
+                                        isResend = isResend,
+                                        errorMessage = errorMessage,
+                                        toastMessage = toastMessage
+                                    )
                                 }
                             )
                             "qc" -> QualityControlScreen(
@@ -482,6 +501,53 @@ private fun ReShoesAppRoot() {
                                 },
                                 onUpdateShoeFinancials = { shoe, price, materialCost, onDone ->
                                     viewModel.updateShoeFinancials(shoe, price, materialCost, onDone)
+                                },
+                                onAddPhotosToOrder = { ctx, order, photos ->
+                                    viewModel.addPhotosToOrder(ctx, order, null, photos)
+                                },
+                                onRecordWhatsAppLog = { eventKey, orderId, orderNumber, shoeId, stageCode, templateKey, recipientPhone, messageBody, attachmentPath, status, isResend, errorMessage, toastMessage ->
+                                    viewModel.recordWhatsAppMessageLog(
+                                        eventKey = eventKey,
+                                        orderId = orderId,
+                                        orderNumber = orderNumber,
+                                        shoeId = shoeId,
+                                        stageCode = stageCode,
+                                        templateKey = templateKey,
+                                        recipientPhone = recipientPhone,
+                                        messageBody = messageBody,
+                                        attachmentPath = attachmentPath,
+                                        status = status,
+                                        isResend = isResend,
+                                        errorMessage = errorMessage,
+                                        toastMessage = toastMessage
+                                    )
+                                },
+                                onBack = { currentRoute = "dashboard" }
+                            )
+                            "pos_printer_whatsapp" -> PosPrinterWhatsAppScreen(
+                                uiState = uiState,
+                                onSavePrinterSettings = { settings, onDone ->
+                                    viewModel.savePrinterReceiptSettings(settings, onDone)
+                                },
+                                onSaveWhatsAppTemplate = { template, onDone ->
+                                    viewModel.saveWhatsAppTemplate(template, onDone)
+                                },
+                                onRecordWhatsAppLog = { eventKey, orderId, orderNumber, shoeId, stageCode, templateKey, recipientPhone, messageBody, attachmentPath, status, isResend, errorMessage, toastMessage ->
+                                    viewModel.recordWhatsAppMessageLog(
+                                        eventKey = eventKey,
+                                        orderId = orderId,
+                                        orderNumber = orderNumber,
+                                        shoeId = shoeId,
+                                        stageCode = stageCode,
+                                        templateKey = templateKey,
+                                        recipientPhone = recipientPhone,
+                                        messageBody = messageBody,
+                                        attachmentPath = attachmentPath,
+                                        status = status,
+                                        isResend = isResend,
+                                        errorMessage = errorMessage,
+                                        toastMessage = toastMessage
+                                    )
                                 },
                                 onBack = { currentRoute = "dashboard" }
                             )
@@ -580,7 +646,7 @@ private fun ReShoesAppRoot() {
         if (showCreateOrderDialog && uiState.isManager) {
             CreateOrderDialog(
                 onDismiss = { showCreateOrderDialog = false },
-                onCreateOrder = { customerName, customerPhone, notes, deadlineMillis, shoeInputs, billing ->
+                onCreateOrder = { customerName, customerPhone, notes, deadlineMillis, shoeInputs, billing, appContext, initialPhotos ->
                     viewModel.createOrder(
                         customerName = customerName,
                         customerPhone = customerPhone,
@@ -588,9 +654,43 @@ private fun ReShoesAppRoot() {
                         deadlineMillis = deadlineMillis,
                         shoeInputs = shoeInputs,
                         billing = billing,
+                        appContext = appContext,
+                        initialPhotos = initialPhotos,
                         onSuccess = { showCreateOrderDialog = false }
                     )
                 }
+            )
+        }
+
+        val createdOrderNum = uiState.recentlyCreatedOrderNumber
+        val createdOrder = remember(createdOrderNum, uiState.orders) {
+            if (createdOrderNum.isNullOrBlank()) null
+            else uiState.orders.firstOrNull { it.orderNumber == createdOrderNum }
+        }
+        if (createdOrder != null) {
+            OrderReceiptAndWhatsAppDialog(
+                order = createdOrder,
+                shoes = uiState.shoes.filter { it.orderId == createdOrder.id },
+                orderPhotos = uiState.orderPhotos.filter { it.orderId == createdOrder.id },
+                uiState = uiState,
+                onRecordWhatsAppLog = { eventKey, orderId, orderNumber, shoeId, stageCode, templateKey, recipientPhone, messageBody, attachmentPath, status, isResend, errorMessage, toastMessage ->
+                    viewModel.recordWhatsAppMessageLog(
+                        eventKey = eventKey,
+                        orderId = orderId,
+                        orderNumber = orderNumber,
+                        shoeId = shoeId,
+                        stageCode = stageCode,
+                        templateKey = templateKey,
+                        recipientPhone = recipientPhone,
+                        messageBody = messageBody,
+                        attachmentPath = attachmentPath,
+                        status = status,
+                        isResend = isResend,
+                        errorMessage = errorMessage,
+                        toastMessage = toastMessage
+                    )
+                },
+                onDismiss = { viewModel.clearRecentlyCreatedOrderNumber() }
             )
         }
     }

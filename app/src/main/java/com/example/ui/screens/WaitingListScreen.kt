@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AssignmentStatus
+import com.example.data.OrderPhoto
 import com.example.data.ServiceCode
 import com.example.data.Technician
 import com.example.data.WorkAssignment
@@ -70,12 +71,16 @@ fun WaitingListScreen(
 ) {
     var selectedService by remember { mutableStateOf("ALL") }
     var claimingAssignment by remember { mutableStateOf<WorkAssignment?>(null) }
+    var previewPhotoPair by remember { mutableStateOf<Pair<OrderPhoto, String>?>(null) }
 
     val waitingItems = remember(uiState.activeAssignments, selectedService) {
         uiState.activeAssignments
             .filter { it.status == AssignmentStatus.WAITING.name }
             .filter { selectedService == "ALL" || it.serviceCode == selectedService }
     }
+    val ordersById = remember(uiState.orders) { uiState.orders.associateBy { it.id } }
+    val shoesById = remember(uiState.shoes) { uiState.shoes.associateBy { it.id } }
+    val photosByOrderId = remember(uiState.orderPhotos) { uiState.orderPhotos.groupBy { it.orderId } }
 
     val activeTechnicians = remember(uiState.technicians) {
         uiState.technicians.filter { it.active }
@@ -141,8 +146,20 @@ fun WaitingListScreen(
                 }
             } else {
                 items(waitingItems, key = { it.id }) { item ->
+                    val parentOrder = ordersById[item.orderId]
+                    val parentShoe = shoesById[item.shoeId]
+                    val orderPhotos = photosByOrderId[item.orderId].orEmpty()
+                    val primaryPhoto = orderPhotos.firstOrNull { it.isPrimary }
+                        ?: orderPhotos.firstOrNull { it.shoeId == item.shoeId }
+                        ?: orderPhotos.firstOrNull()
                     WaitingAssignmentCard(
                         assignment = item,
+                        customerName = parentOrder?.customerName ?: parentShoe?.customerName ?: "-",
+                        entryDateMillis = parentOrder?.createdAt ?: item.createdAt,
+                        primaryPhoto = primaryPhoto,
+                        onPhotoClick = { photo ->
+                            previewPhotoPair = photo to item.orderNumber
+                        },
                         onClaimClick = {
                             val myTech = uiState.currentTechnician
                             if (uiState.isTechnician && myTech != null) {
@@ -157,6 +174,14 @@ fun WaitingListScreen(
                 }
             }
         }
+    }
+
+    previewPhotoPair?.let { (photo, orderNum) ->
+        OrderPhotoFullScreenDialog(
+            photo = photo,
+            orderNumber = orderNum,
+            onDismiss = { previewPhotoPair = null }
+        )
     }
 
     val pendingClaim = claimingAssignment
@@ -294,6 +319,10 @@ internal fun DarkFilterChip(
 @Composable
 private fun WaitingAssignmentCard(
     assignment: WorkAssignment,
+    customerName: String,
+    entryDateMillis: Long,
+    primaryPhoto: OrderPhoto?,
+    onPhotoClick: (OrderPhoto) -> Unit,
     onClaimClick: () -> Unit
 ) {
     ReShoesCard(
@@ -303,56 +332,76 @@ private fun WaitingAssignmentCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            OrderPhotoThumbnailBox(
+                photo = primaryPhoto,
+                size = 68.dp,
+                onClick = primaryPhoto?.let { p -> { onPhotoClick(p) } },
+                modifier = Modifier.testTag("waiting_photo_${assignment.id}")
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-                ) {
-                    Text(
-                        text = assignment.shoeCode,
-                        style = MaterialTheme.typography.titleMedium.tabular(),
-                        color = AppColors.TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatusBadge(status = assignment.status)
-                }
-                if (!assignment.shoeSummary.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = assignment.shoeSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.width(AppSpacing.Xs))
-            Surface(
-                color = AppColors.SuccessContainer,
-                shape = RoundedCornerShape(AppRadius.Md),
-                border = BorderStroke(1.dp, AppColors.Success.copy(alpha = 0.3f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Payments,
-                        contentDescription = "Tarif upah",
-                        tint = AppColors.Success,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = Formatters.formatRupiah(assignment.wageSnapshotRp),
-                        style = MaterialTheme.typography.labelMedium.tabular(),
-                        color = AppColors.Success,
-                        fontWeight = FontWeight.SemiBold
+                        text = "${assignment.orderNumber} • ${assignment.shoeCode}",
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        color = AppColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(6.dp))
+                    StatusBadge(status = assignment.status)
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "$customerName${if (!assignment.shoeSummary.isNullOrBlank()) " • ${assignment.shoeSummary}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Masuk: ${Formatters.formatDate(entryDateMillis)}",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = AppColors.TextMuted
+                    )
+                    Surface(
+                        color = AppColors.SuccessContainer,
+                        shape = RoundedCornerShape(AppRadius.Md),
+                        border = BorderStroke(1.dp, AppColors.Success.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Payments,
+                                contentDescription = "Tarif upah",
+                                tint = AppColors.Success,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = Formatters.formatRupiah(assignment.wageSnapshotRp),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = AppColors.Success,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
