@@ -1,0 +1,1459 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.NewShoeInput
+import com.example.data.Order
+import com.example.data.OrderPaymentStatus
+import com.example.data.OrderSource
+import com.example.data.PosOrderBillingInput
+import com.example.data.ReShoesMasterCatalog
+import com.example.data.ServiceCode
+import com.example.data.ServiceStageConfig
+import com.example.data.ServiceTemplate
+import com.example.data.Shoe
+import com.example.ui.ReShoesUiState
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PrimaryButton
+import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesTopBar
+import com.example.ui.components.SecondaryButton
+import com.example.ui.components.ShoeQrCodeDialog
+import com.example.ui.components.StatusBadge
+import com.example.ui.components.reShoesInputColors
+import com.example.ui.theme.AppColors
+import com.example.ui.theme.AppComponentSize
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.tabular
+import com.example.util.Formatters
+
+@Composable
+fun OrdersScreen(
+    uiState: ReShoesUiState,
+    onOpenNewOrder: () -> Unit,
+    onRecordOrderPayment: (Order, Long, String, () -> Unit) -> Unit,
+    onUpdateShoeFinancials: (Shoe, Long, Long, () -> Unit) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler { onBack() }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
+    var selectedQrShoe by remember { mutableStateOf<Shoe?>(null) }
+    var paymentOrder by remember { mutableStateOf<Order?>(null) }
+    var editingFinancialShoe by remember { mutableStateOf<Shoe?>(null) }
+
+    val displayedOrders = remember(uiState.orders, searchQuery, showArchived) {
+        uiState.orders
+            .filter { showArchived || !it.archived }
+            .filter { ord ->
+                searchQuery.isBlank() ||
+                    ord.orderNumber.contains(searchQuery, ignoreCase = true) ||
+                    ord.customerName.contains(searchQuery, ignoreCase = true) ||
+                    (ord.customerPhone?.contains(searchQuery, ignoreCase = true) == true)
+            }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AppColors.Background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.SurfacePrimary)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(AppComponentSize.MinTouchTarget)
+                        .testTag("orders_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = AppColors.TextPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Order & Sepatu",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${uiState.activeOrders.size} order aktif • ${uiState.activeShoes.size} pasang",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = AppColors.TextSecondary
+                    )
+                }
+                Spacer(Modifier.width(AppSpacing.Xs))
+                PrimaryButton(
+                    text = "Baru",
+                    icon = Icons.Outlined.Add,
+                    onClick = onOpenNewOrder,
+                    modifier = Modifier.testTag("orders_create_button")
+                )
+            }
+
+            Column(
+                modifier = Modifier.padding(
+                    start = AppSpacing.Md,
+                    end = AppSpacing.Md,
+                    bottom = AppSpacing.Sm
+                )
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Cari nomor order atau pelanggan...") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = AppColors.TextMuted
+                        )
+                    },
+                    singleLine = true,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("orders_search_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                    DarkFilterChip(
+                        selected = !showArchived,
+                        label = "Order Aktif (${uiState.activeOrders.size})",
+                        onClick = { showArchived = false }
+                    )
+                    DarkFilterChip(
+                        selected = showArchived,
+                        label = "Semua (${uiState.orders.size})",
+                        onClick = { showArchived = true }
+                    )
+                }
+            }
+            HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(AppSpacing.Md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+        ) {
+            if (displayedOrders.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "Belum Ada Order",
+                        subtitle = "Tekan tombol Baru untuk mencatat sepatu pelanggan dan membentuk tahapan kerja otomatis.",
+                        icon = Icons.Outlined.ReceiptLong
+                    )
+                }
+            } else {
+                items(displayedOrders, key = { it.id }) { order ->
+                    val orderShoes = remember(uiState.shoes, order.id) {
+                        uiState.shoes.filter { it.orderId == order.id }
+                    }
+                    ReShoesCard(
+                        containerColor = AppColors.SurfacePrimary,
+                        borderColor = AppColors.BorderDefault,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = order.orderNumber,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
+                                    color = AppColors.PrimaryHover,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${order.customerName}${if (!order.customerPhone.isNullOrBlank()) " • ${order.customerPhone}" else ""}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppColors.TextPrimary
+                                )
+                            }
+                            Spacer(Modifier.width(AppSpacing.Xs))
+                            StatusBadge(status = order.status)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Deadline: ${Formatters.formatDate(order.deadlineMillis)} • ${order.totalShoes} pasang • ${OrderSource.safeFrom(order.orderSource).labelId}",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = AppColors.TextMuted
+                        )
+                        if (!order.notes.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Catatan: ${order.notes}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+
+                        // POS Billing & Accrual Recognition Summary Strip
+                        Spacer(Modifier.height(8.dp))
+                        val payStatusEnum = OrderPaymentStatus.safeFrom(order.paymentStatus)
+                        val payStatusBadgeKey = when (payStatusEnum) {
+                            OrderPaymentStatus.PAID -> "PAID"
+                            OrderPaymentStatus.DP -> "PARTIALLY_PAID"
+                            OrderPaymentStatus.UNPAID -> "UNPAID"
+                        }
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Md),
+                            border = BorderStroke(AppComponentSize.BorderHairline, AppColors.BorderDefault),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tagihan POS: ${Formatters.formatRupiah(order.totalBillRp)}",
+                                            style = MaterialTheme.typography.labelLarge.tabular(),
+                                            color = AppColors.TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Dibayar ${Formatters.formatRupiah(order.amountPaidRp)} • Sisa ${Formatters.formatRupiah(order.outstandingBillRp)}",
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            color = if (order.outstandingBillRp > 0L) AppColors.Warning else AppColors.Success
+                                        )
+                                    }
+                                    StatusBadge(
+                                        status = payStatusBadgeKey,
+                                        labelOverride = payStatusEnum.labelId
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val recognized = order.recognizedAtMillis != null
+                                    Text(
+                                        text = if (recognized) "Laba Rugi: Diakui (${Formatters.formatDate(order.recognizedAtMillis!!)})"
+                                        else "Laba Rugi: Menunggu QC Final",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (recognized) AppColors.Success else AppColors.TextMuted,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (uiState.isManager && order.outstandingBillRp > 0L && !order.archived) {
+                                        SecondaryButton(
+                                            text = "Catat Bayar",
+                                            icon = Icons.Outlined.Payments,
+                                            onClick = { paymentOrder = order },
+                                            modifier = Modifier.testTag("order_pay_${order.orderNumber}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (orderShoes.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(
+                                thickness = AppComponentSize.BorderHairline,
+                                color = AppColors.DividerSubtle
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            orderShoes.forEach { shoe ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = shoe.shoeCode,
+                                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                                color = AppColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            StatusBadge(status = shoe.status)
+                                        }
+                                        Text(
+                                            text = "${shoe.brand} ${shoe.model ?: ""} • ${shoe.serviceName} (v${shoe.templateVersion})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppColors.TextSecondary
+                                        )
+                                        Text(
+                                            text = "Tahap ${shoe.currentStageIndex}/${shoe.totalStages} • Harga ${Formatters.formatRupiah(shoe.posPriceRp)} • Bahan ${Formatters.formatRupiah(shoe.directMaterialCostRp)}",
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            color = AppColors.TextMuted
+                                        )
+                                    }
+                                    if (uiState.isManager && !shoe.archived) {
+                                        IconButton(
+                                            onClick = { editingFinancialShoe = shoe },
+                                            modifier = Modifier
+                                                .size(AppComponentSize.MinTouchTarget)
+                                                .testTag("shoe_edit_fin_${shoe.shoeCode}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = "Edit harga & bahan ${shoe.shoeCode}",
+                                                tint = AppColors.TextSecondary
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { selectedQrShoe = shoe },
+                                        modifier = Modifier
+                                            .size(AppComponentSize.MinTouchTarget)
+                                            .testTag("shoe_qr_${shoe.shoeCode}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.QrCode2,
+                                            contentDescription = "Tampilkan QR ${shoe.shoeCode}",
+                                            tint = AppColors.PrimaryHover
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedQrShoe?.let { shoe ->
+        ShoeQrCodeDialog(
+            shoeCode = shoe.shoeCode,
+            qrPayload = shoe.qrPayload.ifBlank { "RESHOES|${shoe.orderNumber}|${shoe.shoeCode}|${shoe.serviceCode}" },
+            subtitle = "${shoe.brand} ${shoe.model ?: ""} • ${shoe.serviceName}\nPelanggan: ${shoe.customerName}",
+            onDismiss = { selectedQrShoe = null }
+        )
+    }
+
+    paymentOrder?.let { ord ->
+        RecordPosPaymentDialog(
+            order = ord,
+            onDismiss = { paymentOrder = null },
+            onConfirm = { amount, method ->
+                onRecordOrderPayment(ord, amount, method) {
+                    paymentOrder = null
+                }
+            }
+        )
+    }
+
+    editingFinancialShoe?.let { shoe ->
+        EditShoeFinancialsDialog(
+            shoe = shoe,
+            onDismiss = { editingFinancialShoe = null },
+            onConfirm = { price, materialCost ->
+                onUpdateShoeFinancials(shoe, price, materialCost) {
+                    editingFinancialShoe = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RecordPosPaymentDialog(
+    order: Order,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, String) -> Unit
+) {
+    var amountText by remember { mutableStateOf(order.outstandingBillRp.toString()) }
+    var method by remember { mutableStateOf(order.paymentMethod ?: "QRIS") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.ModalBackground,
+        shape = RoundedCornerShape(AppRadius.Modal),
+        title = {
+            Text(
+                text = "Catat Pembayaran POS",
+                style = MaterialTheme.typography.titleLarge,
+                color = AppColors.TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${order.orderNumber} • ${order.customerName}\nSisa tagihan: ${Formatters.formatRupiah(order.outstandingBillRp)}",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = AppColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() }; errorMsg = null },
+                    label = { Text("Nominal Pembayaran (Rp)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pos_payment_amount_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("QRIS", "Transfer Bank", "Tunai").forEach { m ->
+                        DarkFilterChip(
+                            selected = method == m,
+                            label = m,
+                            onClick = { method = m }
+                        )
+                    }
+                }
+                Text(
+                    text = "Catatan: Pembayaran DP/lunas tercatat pada kas, sedangkan pendapatan Laba Rugi diakui otomatis saat sepatu lulus QC final.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextMuted
+                )
+                if (errorMsg != null) {
+                    Text(text = errorMsg ?: "", style = MaterialTheme.typography.bodySmall, color = AppColors.Error)
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryButton(
+                text = "Simpan Bayar",
+                onClick = {
+                    val amt = amountText.toLongOrNull() ?: 0L
+                    if (amt <= 0L) {
+                        errorMsg = "Nominal harus lebih besar dari Rp 0."
+                        return@PrimaryButton
+                    }
+                    onConfirm(amt, method)
+                },
+                modifier = Modifier.testTag("pos_payment_confirm_button")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = AppColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun EditShoeFinancialsDialog(
+    shoe: Shoe,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    var priceText by remember { mutableStateOf(shoe.posPriceRp.toString()) }
+    var materialText by remember { mutableStateOf(shoe.directMaterialCostRp.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.ModalBackground,
+        shape = RoundedCornerShape(AppRadius.Modal),
+        title = {
+            Text(
+                text = "Harga POS & Bahan Langsung",
+                style = MaterialTheme.typography.titleLarge,
+                color = AppColors.TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${shoe.shoeCode} • ${shoe.brand} ${shoe.model ?: ""} (${shoe.serviceName})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Harga Jual POS (Rp)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_shoe_price_input")
+                )
+                OutlinedTextField(
+                    value = materialText,
+                    onValueChange = { materialText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Biaya Bahan Langsung / COGS (Rp)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_shoe_material_input")
+                )
+            }
+        },
+        confirmButton = {
+            PrimaryButton(
+                text = "Simpan",
+                onClick = {
+                    val price = priceText.toLongOrNull() ?: 0L
+                    val material = materialText.toLongOrNull() ?: 0L
+                    onConfirm(price, material)
+                },
+                modifier = Modifier.testTag("edit_shoe_financial_confirm")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = AppColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun CreateOrderDialog(
+    onDismiss: () -> Unit,
+    onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput) -> Unit
+) {
+    var customerName by remember { mutableStateOf("") }
+    var customerPhone by remember { mutableStateOf("") }
+    var orderNotes by remember { mutableStateOf("") }
+    var deadlineDays by remember { mutableIntStateOf(3) }
+    var orderSource by remember { mutableStateOf(OrderSource.POS_COUNTER) }
+    var expressFeeText by remember { mutableStateOf("0") }
+    var deliveryFeeText by remember { mutableStateOf("0") }
+    var discountText by remember { mutableStateOf("0") }
+    var amountPaidText by remember { mutableStateOf("0") }
+    var paymentMethod by remember { mutableStateOf("QRIS") }
+    val catalogGroups = remember { ReShoesMasterCatalog.items.map { it.groupName }.distinct() }
+    var selectedCatalogGroup by remember { mutableStateOf(catalogGroups.first()) }
+
+    val shoes = remember {
+        val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.DEEP_CLEAN)
+        mutableStateListOf(
+            NewShoeInput(
+                brand = "",
+                model = "",
+                color = "",
+                material = "Canvas/Leather",
+                serviceCode = defaultCatalog.workshopServiceCode,
+                initialConditionNotes = "",
+                serviceCatalogCode = defaultCatalog.catalogCode,
+                catalogDisplayName = defaultCatalog.displayName,
+                financialCategory = defaultCatalog.financialCategory,
+                posPriceRp = defaultCatalog.defaultPosPriceRp,
+                directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp
+            )
+        )
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val subtotalRp = shoes.sumOf { it.posPriceRp.coerceAtLeast(0L) }
+    val expressFeeRp = expressFeeText.toLongOrNull() ?: 0L
+    val deliveryFeeRp = deliveryFeeText.toLongOrNull() ?: 0L
+    val discountRp = discountText.toLongOrNull() ?: 0L
+    val totalBillRp = (subtotalRp + expressFeeRp + deliveryFeeRp - discountRp).coerceAtLeast(0L)
+    val amountPaidRp = (amountPaidText.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.ModalBackground,
+        shape = RoundedCornerShape(AppRadius.Modal),
+        title = {
+            Text(
+                text = "Buat Order POS Baru",
+                style = MaterialTheme.typography.titleLarge,
+                color = AppColors.TextPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = customerName,
+                    onValueChange = { customerName = it; validationError = null },
+                    label = { Text("Nama Pelanggan *") },
+                    singleLine = true,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("order_customer_name_input")
+                )
+                OutlinedTextField(
+                    value = customerPhone,
+                    onValueChange = { customerPhone = it },
+                    label = { Text("No. HP / WhatsApp") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Channel Order", style = MaterialTheme.typography.labelLarge, color = AppColors.TextPrimary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(OrderSource.entries) { src ->
+                        DarkFilterChip(
+                            selected = orderSource == src,
+                            label = src.labelId,
+                            onClick = { orderSource = src }
+                        )
+                    }
+                }
+
+                Text("Target Deadline", style = MaterialTheme.typography.labelLarge, color = AppColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 2, 3, 5, 7).forEach { days ->
+                        DarkFilterChip(
+                            selected = deadlineDays == days,
+                            label = "${days}H",
+                            onClick = { deadlineDays = days }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = orderNotes,
+                    onValueChange = { orderNotes = it },
+                    label = { Text("Catatan Order (Opsional)") },
+                    maxLines = 2,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                HorizontalDivider(color = AppColors.DividerSubtle)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Daftar Sepatu (${shoes.size})",
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        color = AppColors.TextPrimary
+                    )
+                    TextButton(
+                        onClick = {
+                            val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.REGLUE)
+                            shoes.add(
+                                NewShoeInput(
+                                    brand = "",
+                                    model = "",
+                                    color = "",
+                                    material = "Leather",
+                                    serviceCode = defaultCatalog.workshopServiceCode,
+                                    initialConditionNotes = "",
+                                    serviceCatalogCode = defaultCatalog.catalogCode,
+                                    catalogDisplayName = defaultCatalog.displayName,
+                                    financialCategory = defaultCatalog.financialCategory,
+                                    posPriceRp = defaultCatalog.defaultPosPriceRp,
+                                    directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("order_add_shoe_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = AppColors.PrimaryHover,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tambah Sepatu", color = AppColors.PrimaryHover)
+                    }
+                }
+
+                Text("Filter Katalog Layanan ReShoes", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(catalogGroups) { grp ->
+                        DarkFilterChip(
+                            selected = selectedCatalogGroup == grp,
+                            label = grp,
+                            onClick = { selectedCatalogGroup = grp }
+                        )
+                    }
+                }
+
+                val filteredCatalog = remember(selectedCatalogGroup) {
+                    ReShoesMasterCatalog.items.filter { it.groupName == selectedCatalogGroup }
+                }
+
+                shoes.forEachIndexed { idx, item ->
+                    Surface(
+                        color = AppColors.SurfaceSecondary,
+                        shape = RoundedCornerShape(AppRadius.Card),
+                        border = BorderStroke(1.dp, AppColors.BorderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Sepatu #${idx + 1} • ${item.catalogDisplayName}",
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                    color = AppColors.PrimaryHover,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (shoes.size > 1) {
+                                    IconButton(
+                                        onClick = { shoes.removeAt(idx) },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Hapus sepatu",
+                                            tint = AppColors.Error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = item.brand,
+                                onValueChange = { v -> shoes[idx] = item.copy(brand = v); validationError = null },
+                                label = { Text("Merk Sepatu * (cth. Nike)") },
+                                singleLine = true,
+                                colors = reShoesInputColors(),
+                                shape = RoundedCornerShape(AppRadius.Lg),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("order_shoe_brand_$idx")
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = item.model,
+                                    onValueChange = { v -> shoes[idx] = item.copy(model = v) },
+                                    label = { Text("Model") },
+                                    singleLine = true,
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = item.color,
+                                    onValueChange = { v -> shoes[idx] = item.copy(color = v) },
+                                    label = { Text("Warna") },
+                                    singleLine = true,
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                text = "Pilih Layanan Katalog ($selectedCatalogGroup)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(filteredCatalog) { cat ->
+                                    DarkFilterChip(
+                                        selected = item.serviceCatalogCode == cat.catalogCode,
+                                        label = "${cat.displayName} (${cat.defaultPosPriceRp / 1000}rb)",
+                                        onClick = {
+                                            shoes[idx] = item.copy(
+                                                serviceCode = cat.workshopServiceCode,
+                                                serviceCatalogCode = cat.catalogCode,
+                                                catalogDisplayName = cat.displayName,
+                                                financialCategory = cat.financialCategory,
+                                                posPriceRp = cat.defaultPosPriceRp,
+                                                directMaterialCostRp = cat.defaultDirectMaterialCostRp
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = item.posPriceRp.toString(),
+                                    onValueChange = { v ->
+                                        val num = v.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                                        shoes[idx] = item.copy(posPriceRp = num)
+                                    },
+                                    label = { Text("Harga POS (Rp)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = item.directMaterialCostRp.toString(),
+                                    onValueChange = { v ->
+                                        val num = v.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                                        shoes[idx] = item.copy(directMaterialCostRp = num)
+                                    },
+                                    label = { Text("Bahan (Rp)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                text = "Alur Workshop: ${item.serviceCode.displayName} • Kategori Laba Rugi: ${item.financialCategory.shortLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextMuted
+                            )
+                            OutlinedTextField(
+                                value = item.initialConditionNotes,
+                                onValueChange = { v -> shoes[idx] = item.copy(initialConditionNotes = v) },
+                                label = { Text("Kondisi Awal / Kerusakan") },
+                                maxLines = 2,
+                                colors = reShoesInputColors(),
+                                shape = RoundedCornerShape(AppRadius.Lg),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = AppColors.DividerSubtle)
+                Text("Tagihan POS & Pembayaran", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = expressFeeText,
+                        onValueChange = { expressFeeText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Express (Rp)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = reShoesInputColors(),
+                        shape = RoundedCornerShape(AppRadius.Lg),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = deliveryFeeText,
+                        onValueChange = { deliveryFeeText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Antar-Jemput") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = reShoesInputColors(),
+                        shape = RoundedCornerShape(AppRadius.Lg),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = discountText,
+                        onValueChange = { discountText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Diskon (Rp)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = reShoesInputColors(),
+                        shape = RoundedCornerShape(AppRadius.Lg),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = amountPaidText,
+                        onValueChange = { amountPaidText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Bayar / DP (Rp)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = reShoesInputColors(),
+                        shape = RoundedCornerShape(AppRadius.Lg),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("order_dp_input")
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DarkFilterChip(
+                        selected = amountPaidRp == 0L,
+                        label = "Belum Bayar",
+                        onClick = { amountPaidText = "0" }
+                    )
+                    DarkFilterChip(
+                        selected = totalBillRp > 0L && amountPaidRp == totalBillRp / 2L,
+                        label = "DP 50%",
+                        onClick = { amountPaidText = (totalBillRp / 2L).toString() }
+                    )
+                    DarkFilterChip(
+                        selected = totalBillRp > 0L && amountPaidRp >= totalBillRp,
+                        label = "Lunas",
+                        onClick = { amountPaidText = totalBillRp.toString() }
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("QRIS", "Transfer Bank", "Tunai").forEach { m ->
+                        DarkFilterChip(
+                            selected = paymentMethod == m,
+                            label = m,
+                            onClick = { paymentMethod = m }
+                        )
+                    }
+                }
+
+                Surface(
+                    color = AppColors.SurfaceElevated,
+                    shape = RoundedCornerShape(AppRadius.Md),
+                    border = BorderStroke(1.dp, AppColors.BorderStrong),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Subtotal Layanan", style = MaterialTheme.typography.bodySmall, color = AppColors.TextSecondary)
+                            Text(Formatters.formatRupiah(subtotalRp), style = MaterialTheme.typography.bodySmall.tabular(), color = AppColors.TextPrimary)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Tagihan POS", style = MaterialTheme.typography.labelLarge, color = AppColors.TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(Formatters.formatRupiah(totalBillRp), style = MaterialTheme.typography.labelLarge.tabular(), color = AppColors.PrimaryHover, fontWeight = FontWeight.Bold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Sisa Tagihan", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
+                            Text(
+                                Formatters.formatRupiah((totalBillRp - amountPaidRp).coerceAtLeast(0L)),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = if (totalBillRp > amountPaidRp) AppColors.Warning else AppColors.Success
+                            )
+                        }
+                    }
+                }
+
+                if (validationError != null) {
+                    Text(
+                        text = validationError ?: "",
+                        color = AppColors.Error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryButton(
+                text = "Simpan Order",
+                onClick = {
+                    val trimmedName = customerName.trim()
+                    if (trimmedName.isEmpty()) {
+                        validationError = "Nama pelanggan wajib diisi."
+                        return@PrimaryButton
+                    }
+                    if (shoes.any { it.brand.isBlank() }) {
+                        validationError = "Merk untuk setiap sepatu wajib diisi."
+                        return@PrimaryButton
+                    }
+                    val deadlineMillis = System.currentTimeMillis() + deadlineDays * 24L * 3600L * 1000L
+                    onCreateOrder(
+                        trimmedName,
+                        customerPhone.trim(),
+                        orderNotes.trim(),
+                        deadlineMillis,
+                        shoes.toList(),
+                        PosOrderBillingInput(
+                            expressFeeRp = expressFeeRp,
+                            deliveryFeeRp = deliveryFeeRp,
+                            discountRp = discountRp,
+                            amountPaidRp = amountPaidRp,
+                            paymentMethod = paymentMethod,
+                            orderSource = orderSource
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("confirm_create_order_button")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = AppColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun ServicesScreen(
+    uiState: ReShoesUiState,
+    onSaveTemplate: (ServiceTemplate, String, String, List<ServiceStageConfig>, () -> Unit) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler { onBack() }
+
+    var editingTemplate by remember { mutableStateOf<ServiceTemplate?>(null) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AppColors.Background)
+    ) {
+        ReShoesTopBar(
+            title = "Master Layanan & Tarif",
+            subtitle = "Perubahan tarif otomatis tersimpan sebagai versi baru",
+            onBack = onBack,
+            modifier = Modifier.testTag("services_back_button")
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(AppSpacing.Md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+        ) {
+            if (uiState.serviceTemplates.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "Master Layanan Belum Termuat",
+                        subtitle = "Sedang memuat template Reglue, Deep Clean, Repaint, Unyellowing, dan Swap Sole.",
+                        icon = Icons.Outlined.Layers
+                    )
+                }
+            } else {
+                items(uiState.serviceTemplates, key = { it.id }) { tpl ->
+                    val stages = remember(tpl.stageConfigs) { tpl.parsedStages() }
+                    val totalTariff = stages.filter { it.active }.sumOf { it.tariffRp }
+                    ReShoesCard(
+                        containerColor = AppColors.SurfacePrimary,
+                        borderColor = AppColors.BorderDefault,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = tpl.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AppColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        color = AppColors.PrimaryTint,
+                                        shape = RoundedCornerShape(AppRadius.Pill),
+                                        border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = "v${tpl.version}",
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            color = AppColors.PrimaryHover,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (!tpl.description.isNullOrBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = tpl.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(AppSpacing.Xs))
+                            SecondaryButton(
+                                text = "Edit",
+                                icon = Icons.Outlined.Edit,
+                                onClick = { editingTemplate = tpl },
+                                modifier = Modifier.testTag("edit_service_${tpl.code}")
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Total Tarif Aktif: ${Formatters.formatRupiah(totalTariff)} (${stages.count { it.active }} tahap)",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = AppColors.Success,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+
+                        stages.forEachIndexed { i, st ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(if (st.active) AppColors.PrimaryTint else AppColors.SurfaceElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${i + 1}",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = if (st.active) AppColors.PrimaryHover else AppColors.TextMuted,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = st.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (st.active) AppColors.TextPrimary else AppColors.TextMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "${st.estimatedMinutes} mnt • ${if (st.requireQc) "Wajib QC" else "Tanpa QC"} • Foto: " +
+                                            listOfNotNull(
+                                                if (st.requirePhotoBefore) "Before" else null,
+                                                if (st.requirePhotoProcess) "Process" else null,
+                                                if (st.requirePhotoAfter) "After" else null
+                                            ).joinToString("/").ifEmpty { "Opsional" },
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = AppColors.TextMuted
+                                    )
+                                }
+                                Spacer(Modifier.width(AppSpacing.Xs))
+                                Text(
+                                    text = Formatters.formatRupiah(st.tariffRp),
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                    color = AppColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingTemplate?.let { tpl ->
+        EditServiceTemplateDialog(
+            template = tpl,
+            onDismiss = { editingTemplate = null },
+            onSave = { name, desc, updatedStages ->
+                onSaveTemplate(tpl, name, desc, updatedStages) {
+                    editingTemplate = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditServiceTemplateDialog(
+    template: ServiceTemplate,
+    onDismiss: () -> Unit,
+    onSave: (String, String, List<ServiceStageConfig>) -> Unit
+) {
+    var name by remember { mutableStateOf(template.name) }
+    var description by remember { mutableStateOf(template.description ?: "") }
+    val stages = remember {
+        mutableStateListOf<ServiceStageConfig>().apply { addAll(template.parsedStages()) }
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.ModalBackground,
+        shape = RoundedCornerShape(AppRadius.Modal),
+        title = {
+            Text(
+                text = "Edit ${template.name} → v${template.version + 1}",
+                style = MaterialTheme.typography.titleLarge.tabular(),
+                color = AppColors.TextPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nama Layanan") },
+                    singleLine = true,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Deskripsi Singkat") },
+                    maxLines = 2,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tahapan & Tarif (${stages.size})", style = MaterialTheme.typography.titleMedium.tabular(), color = AppColors.TextPrimary)
+                    TextButton(
+                        onClick = {
+                            val nextIdx = stages.size.toLong()
+                            stages.add(
+                                ServiceStageConfig(
+                                    stageCode = "${template.code}_STAGE_${nextIdx + 1}",
+                                    name = "Tahap Baru ${nextIdx + 1}",
+                                    description = "Tahap tambahan layanan ${template.name}",
+                                    orderIndex = nextIdx,
+                                    tariffRp = 15000L,
+                                    estimatedMinutes = 30L,
+                                    requiredSkill = template.code,
+                                    requirePhotoBefore = true,
+                                    requirePhotoProcess = false,
+                                    requirePhotoAfter = true,
+                                    requireQc = true,
+                                    active = true
+                                )
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = AppColors.PrimaryHover, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tambah Tahap", color = AppColors.PrimaryHover)
+                    }
+                }
+
+                stages.forEachIndexed { idx, st ->
+                    Surface(
+                        color = AppColors.SurfaceSecondary,
+                        shape = RoundedCornerShape(AppRadius.Lg),
+                        border = BorderStroke(1.dp, AppColors.BorderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tahap ${idx + 1}",
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                    color = AppColors.PrimaryHover,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Aktif", style = MaterialTheme.typography.labelSmall, color = AppColors.TextSecondary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Switch(
+                                        checked = st.active,
+                                        onCheckedChange = { stages[idx] = st.copy(active = it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = AppColors.TextInverted,
+                                            checkedTrackColor = AppColors.Primary,
+                                            uncheckedThumbColor = AppColors.TextSecondary,
+                                            uncheckedTrackColor = AppColors.SurfaceElevated
+                                        )
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = st.name,
+                                onValueChange = { stages[idx] = st.copy(name = it) },
+                                label = { Text("Nama Tahap") },
+                                singleLine = true,
+                                colors = reShoesInputColors(),
+                                shape = RoundedCornerShape(AppRadius.Lg),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = st.tariffRp.toString(),
+                                    onValueChange = { v ->
+                                        val num = v.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                                        stages[idx] = st.copy(tariffRp = num)
+                                    },
+                                    label = { Text("Tarif (Rp)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = st.estimatedMinutes.toString(),
+                                    onValueChange = { v ->
+                                        val num = v.filter { it.isDigit() }.toLongOrNull() ?: 15L
+                                        stages[idx] = st.copy(estimatedMinutes = num)
+                                    },
+                                    label = { Text("Est. Mnt") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            val cbColors = CheckboxDefaults.colors(
+                                checkedColor = AppColors.Primary,
+                                uncheckedColor = AppColors.TextMuted,
+                                checkmarkColor = AppColors.TextInverted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { stages[idx] = st.copy(requireQc = !st.requireQc) }
+                                ) {
+                                    Checkbox(checked = st.requireQc, onCheckedChange = { stages[idx] = st.copy(requireQc = it) }, colors = cbColors)
+                                    Text("QC", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { stages[idx] = st.copy(requirePhotoBefore = !st.requirePhotoBefore) }
+                                ) {
+                                    Checkbox(checked = st.requirePhotoBefore, onCheckedChange = { stages[idx] = st.copy(requirePhotoBefore = it) }, colors = cbColors)
+                                    Text("Before", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { stages[idx] = st.copy(requirePhotoAfter = !st.requirePhotoAfter) }
+                                ) {
+                                    Checkbox(checked = st.requirePhotoAfter, onCheckedChange = { stages[idx] = st.copy(requirePhotoAfter = it) }, colors = cbColors)
+                                    Text("After", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (errorMsg != null) {
+                    Text(errorMsg ?: "", color = AppColors.Error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryButton(
+                text = "Simpan Versi Baru",
+                onClick = {
+                    if (name.isBlank()) {
+                        errorMsg = "Nama layanan wajib diisi."
+                        return@PrimaryButton
+                    }
+                    if (stages.none { it.active }) {
+                        errorMsg = "Minimal harus ada 1 tahap aktif."
+                        return@PrimaryButton
+                    }
+                    val indexed = stages.mapIndexed { idx, s -> s.copy(orderIndex = idx.toLong()) }
+                    onSave(name.trim(), description.trim(), indexed)
+                },
+                modifier = Modifier.testTag("save_service_template_button")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = AppColors.TextSecondary)
+            }
+        }
+    )
+}

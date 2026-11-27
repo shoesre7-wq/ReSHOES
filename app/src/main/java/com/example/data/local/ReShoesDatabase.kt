@@ -1,0 +1,345 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReShoesDao {
+    // --- PIN Accounts ---
+    @Query("SELECT * FROM pin_accounts ORDER BY sortOrder ASC")
+    fun observePinAccounts(): Flow<List<PinAccountEntity>>
+
+    @Query("SELECT * FROM pin_accounts ORDER BY sortOrder ASC")
+    suspend fun getAllPinAccountsOnce(): List<PinAccountEntity>
+
+    @Query("SELECT * FROM pin_accounts WHERE id = :accountId LIMIT 1")
+    suspend fun getPinAccountById(accountId: String): PinAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPinAccounts(accounts: List<PinAccountEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPinAccount(account: PinAccountEntity)
+
+    // --- System Settings ---
+    @Query("SELECT * FROM system_settings WHERE id = 'settings_default' LIMIT 1")
+    fun observeSettings(): Flow<SystemSettingsEntity?>
+
+    @Query("SELECT * FROM system_settings WHERE id = 'settings_default' LIMIT 1")
+    suspend fun getSettingsOnce(): SystemSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSettings(settings: SystemSettingsEntity)
+
+    // --- Technicians ---
+    @Query("SELECT * FROM technicians ORDER BY id ASC")
+    fun observeTechnicians(): Flow<List<TechnicianEntity>>
+
+    @Query("SELECT * FROM technicians WHERE id = :id LIMIT 1")
+    suspend fun getTechnicianById(id: String): TechnicianEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTechnicians(items: List<TechnicianEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTechnician(item: TechnicianEntity)
+
+    // --- Service Templates ---
+    @Query("SELECT * FROM service_templates ORDER BY code ASC")
+    fun observeServiceTemplates(): Flow<List<ServiceTemplateEntity>>
+
+    @Query("SELECT COUNT(*) FROM service_templates")
+    suspend fun countServiceTemplates(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertServiceTemplates(items: List<ServiceTemplateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertServiceTemplate(item: ServiceTemplateEntity)
+
+    // --- Orders ---
+    @Query("SELECT * FROM orders ORDER BY createdAt DESC")
+    fun observeOrders(): Flow<List<OrderEntity>>
+
+    @Query("SELECT * FROM orders WHERE id = :id LIMIT 1")
+    suspend fun getOrderById(id: String): OrderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOrder(order: OrderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOrders(orders: List<OrderEntity>)
+
+    // --- Shoes ---
+    @Query("SELECT * FROM shoes ORDER BY createdAt DESC")
+    fun observeShoes(): Flow<List<ShoeEntity>>
+
+    @Query("SELECT * FROM shoes WHERE id = :id LIMIT 1")
+    suspend fun getShoeById(id: String): ShoeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShoes(shoes: List<ShoeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShoe(shoe: ShoeEntity)
+
+    // --- Work Assignments ---
+    @Query("SELECT * FROM work_assignments ORDER BY deadlineMillis ASC, stageOrder ASC")
+    fun observeAssignments(): Flow<List<WorkAssignmentEntity>>
+
+    @Query("SELECT * FROM work_assignments WHERE id = :id LIMIT 1")
+    suspend fun getAssignmentById(id: String): WorkAssignmentEntity?
+
+    @Query("SELECT * FROM work_assignments WHERE shoeId = :shoeId ORDER BY stageOrder ASC")
+    suspend fun getAssignmentsForShoe(shoeId: String): List<WorkAssignmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAssignments(items: List<WorkAssignmentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAssignment(item: WorkAssignmentEntity)
+
+    // --- Work Photos ---
+    @Query("SELECT * FROM work_photos ORDER BY createdAt DESC")
+    fun observeWorkPhotos(): Flow<List<WorkPhotoEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWorkPhoto(photo: WorkPhotoEntity)
+
+    // --- QC Inspections (append-only) ---
+    @Query("SELECT * FROM qc_inspections ORDER BY createdAt DESC")
+    fun observeQcInspections(): Flow<List<QcInspectionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertQcInspection(item: QcInspectionEntity)
+
+    // --- Technician Earnings ---
+    @Query("SELECT * FROM technician_earnings ORDER BY earnedAtMillis DESC")
+    fun observeEarnings(): Flow<List<TechnicianEarningEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEarning(item: TechnicianEarningEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEarnings(items: List<TechnicianEarningEntity>)
+
+    // --- Payrolls ---
+    @Query("SELECT * FROM payrolls ORDER BY periodMonth DESC, technicianName ASC")
+    fun observePayrolls(): Flow<List<PayrollEntity>>
+
+    @Query("SELECT * FROM payrolls WHERE id = :id LIMIT 1")
+    suspend fun getPayrollById(id: String): PayrollEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPayroll(item: PayrollEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPayrolls(items: List<PayrollEntity>)
+
+    // --- Payroll Payments (append-only) ---
+    @Query("SELECT * FROM payroll_payments ORDER BY createdAt DESC")
+    fun observePayrollPayments(): Flow<List<PayrollPaymentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPayrollPayment(item: PayrollPaymentEntity)
+
+    // --- Financial Adjustments (append-only) ---
+    @Query("SELECT * FROM financial_adjustments ORDER BY createdAt DESC")
+    fun observeFinancialAdjustments(): Flow<List<FinancialAdjustmentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertFinancialAdjustment(item: FinancialAdjustmentEntity)
+
+    // --- Archive Batches ---
+    @Query("SELECT * FROM archive_batches ORDER BY createdAt DESC")
+    fun observeArchiveBatches(): Flow<List<ArchiveBatchEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchiveBatch(item: ArchiveBatchEntity)
+
+    // --- Audit Logs (append-only) ---
+    @Query("SELECT * FROM audit_logs ORDER BY createdAt DESC")
+    fun observeAuditLogs(): Flow<List<AuditLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAuditLog(item: AuditLogEntity)
+}
+
+@Database(
+    entities = [
+        PinAccountEntity::class,
+        TechnicianEntity::class,
+        ServiceTemplateEntity::class,
+        OrderEntity::class,
+        ShoeEntity::class,
+        WorkAssignmentEntity::class,
+        WorkPhotoEntity::class,
+        QcInspectionEntity::class,
+        TechnicianEarningEntity::class,
+        PayrollEntity::class,
+        PayrollPaymentEntity::class,
+        FinancialAdjustmentEntity::class,
+        ArchiveBatchEntity::class,
+        AuditLogEntity::class,
+        SystemSettingsEntity::class,
+        OwnerExpenseCategoryEntity::class,
+        OwnerOperatingExpenseEntity::class,
+        OwnerFinancialTargetEntity::class,
+        FinancialPeriodSnapshotEntity::class,
+        OwnerOtherFinancialEntryEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class ReShoesDatabase : RoomDatabase() {
+    abstract fun dao(): ReShoesDao
+    abstract fun ownerFinancialDao(): OwnerFinancialDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: ReShoesDatabase? = null
+
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // 1. Additive POS & revenue recognition columns on orders (zero destructive changes)
+                db.execSQL("ALTER TABLE orders ADD COLUMN posSubtotalRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN expressFeeRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN deliveryFeeRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN discountRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN totalBillRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN downPaymentRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN amountPaidRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE orders ADD COLUMN paymentStatus TEXT NOT NULL DEFAULT 'UNPAID'")
+                db.execSQL("ALTER TABLE orders ADD COLUMN paymentMethod TEXT")
+                db.execSQL("ALTER TABLE orders ADD COLUMN orderSource TEXT NOT NULL DEFAULT 'POS_COUNTER'")
+                db.execSQL("ALTER TABLE orders ADD COLUMN recognizedAtMillis INTEGER")
+
+                // 2. Additive POS & direct material cost columns on shoes
+                db.execSQL("ALTER TABLE shoes ADD COLUMN serviceCatalogCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE shoes ADD COLUMN financialCategory TEXT NOT NULL DEFAULT 'DEEP_CLEANING'")
+                db.execSQL("ALTER TABLE shoes ADD COLUMN posPriceRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE shoes ADD COLUMN directMaterialCostRp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE shoes ADD COLUMN recognizedRevenueAtMillis INTEGER")
+
+                // 3. New Owner Financial Intelligence tables
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS owner_expense_categories (
+                        code TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        active INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS owner_operating_expenses (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        expenseDateMillis INTEGER NOT NULL,
+                        categoryCode TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT,
+                        amountRp INTEGER NOT NULL,
+                        paymentMethod TEXT NOT NULL,
+                        vendorName TEXT,
+                        paymentAccount TEXT,
+                        receiptImageBase64 TEXT,
+                        status TEXT NOT NULL,
+                        createdById TEXT NOT NULL,
+                        createdByName TEXT NOT NULL,
+                        approvedById TEXT,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_operating_expenses_expenseDateMillis ON owner_operating_expenses(expenseDateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_operating_expenses_categoryCode ON owner_operating_expenses(categoryCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_operating_expenses_status ON owner_operating_expenses(status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS owner_financial_targets (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        periodLabel TEXT NOT NULL,
+                        targetMonthlyRevenueRp INTEGER NOT NULL,
+                        targetContributionMarginPct REAL NOT NULL,
+                        targetOperatingProfitMarginPct REAL NOT NULL,
+                        maxOpexRatioPct REAL NOT NULL,
+                        updatedById TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS financial_period_snapshots (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        periodLabel TEXT NOT NULL,
+                        periodStartMillis INTEGER NOT NULL,
+                        periodEndMillis INTEGER NOT NULL,
+                        recognizedRevenueRp INTEGER NOT NULL,
+                        directMaterialCostRp INTEGER NOT NULL,
+                        approvedTechnicianWagesRp INTEGER NOT NULL,
+                        contributionProfitRp INTEGER NOT NULL,
+                        totalOpexRp INTEGER NOT NULL,
+                        operatingProfitRp INTEGER NOT NULL,
+                        otherIncomeRp INTEGER NOT NULL,
+                        otherExpenseRp INTEGER NOT NULL,
+                        taxExpenseRp INTEGER NOT NULL,
+                        netProfitRp INTEGER NOT NULL,
+                        totalOrdersCount INTEGER NOT NULL,
+                        totalPairsCount INTEGER NOT NULL,
+                        lockedById TEXT NOT NULL,
+                        lockedByName TEXT NOT NULL,
+                        lockedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_financial_period_snapshots_periodStartMillis ON financial_period_snapshots(periodStartMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_financial_period_snapshots_periodEndMillis ON financial_period_snapshots(periodEndMillis)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS owner_other_financial_entries (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        entryDateMillis INTEGER NOT NULL,
+                        entryType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        notes TEXT,
+                        amountRp INTEGER NOT NULL,
+                        createdById TEXT NOT NULL,
+                        createdByName TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_other_financial_entries_entryDateMillis ON owner_other_financial_entries(entryDateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_other_financial_entries_entryType ON owner_other_financial_entries(entryType)")
+            }
+        }
+
+        fun getInstance(context: Context): ReShoesDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    ReShoesDatabase::class.java,
+                    "reshoes_technician_local.db"
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+    }
+}

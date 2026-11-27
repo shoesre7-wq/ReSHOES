@@ -1,0 +1,962 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.WorkPhoto
+import com.example.ui.theme.AppColors
+import com.example.ui.theme.AppComponentSize
+import com.example.ui.theme.AppIconSize
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.tabular
+import com.example.util.Formatters
+
+/**
+ * Standardized Dark Theme OutlinedTextField color tokens.
+ */
+@Composable
+fun reShoesInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = AppColors.FocusRing,
+    unfocusedBorderColor = AppColors.BorderDefault,
+    disabledBorderColor = AppColors.DividerSubtle,
+    errorBorderColor = AppColors.Error,
+    focusedTextColor = AppColors.TextPrimary,
+    unfocusedTextColor = AppColors.TextPrimary,
+    disabledTextColor = AppColors.TextDisabled,
+    focusedContainerColor = AppColors.SurfaceSecondary,
+    unfocusedContainerColor = AppColors.SurfaceSecondary,
+    disabledContainerColor = AppColors.SurfacePrimary,
+    focusedLabelColor = AppColors.PrimaryHover,
+    unfocusedLabelColor = AppColors.TextSecondary,
+    cursorColor = AppColors.Primary,
+    focusedPlaceholderColor = AppColors.TextMuted,
+    unfocusedPlaceholderColor = AppColors.TextMuted
+)
+
+/**
+ * Compact Dark Screen Header Bar (max 56dp visual rhythm + subtle bottom hairline).
+ */
+@Composable
+fun ReShoesTopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(AppColors.SurfacePrimary)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = AppComponentSize.TopBarHeight)
+                .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(AppComponentSize.MinTouchTarget)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = AppColors.TextPrimary,
+                        modifier = Modifier.size(AppIconSize.Default)
+                    )
+                }
+                Spacer(Modifier.width(AppSpacing.Xxs))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(AppSpacing.Xs))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+                    content = trailing
+                )
+            }
+        }
+        HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+    }
+}
+
+/**
+ * Layered Surface Card — subtle 1dp hairline border instead of heavy elevation shadows.
+ */
+@Composable
+fun ReShoesCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = AppColors.SurfacePrimary,
+    borderColor: Color = AppColors.BorderDefault,
+    contentPadding: PaddingValues = PaddingValues(AppSpacing.Md),
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(AppRadius.Card)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(AppComponentSize.BorderHairline, borderColor)
+    ) {
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+/**
+ * Consistent Section Header with optional right-aligned action or metadata.
+ */
+@Composable
+fun SectionHeader(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = AppColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(AppSpacing.Xs))
+            trailing()
+        }
+    }
+}
+
+/**
+ * High-contrast Primary CTA Button (#4F8CFF with #0B0F14 inverted text -> ~6.2:1 WCAG AA contrast).
+ */
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = AppComponentSize.ButtonHeight),
+        shape = RoundedCornerShape(AppRadius.Lg),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AppColors.Primary,
+            contentColor = AppColors.TextInverted,
+            disabledContainerColor = AppColors.SurfaceElevated,
+            disabledContentColor = AppColors.TextDisabled
+        ),
+        contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(AppSpacing.Xs))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Secondary Neutral Action Button (#28374B surface with #344357 border and #F3F6FA text).
+ */
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = AppComponentSize.ButtonHeight),
+        shape = RoundedCornerShape(AppRadius.Lg),
+        border = BorderStroke(1.dp, if (enabled) AppColors.BorderStrong else AppColors.DividerSubtle),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = AppColors.Secondary,
+            contentColor = AppColors.TextPrimary,
+            disabledContainerColor = AppColors.SurfaceSecondary,
+            disabledContentColor = AppColors.TextDisabled
+        ),
+        contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(AppSpacing.Xs))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Destructive Action Button (#F06A73 semantic error container with icon + high contrast label).
+ */
+@Composable
+fun DestructiveButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = AppComponentSize.ButtonHeight),
+        shape = RoundedCornerShape(AppRadius.Lg),
+        border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = AppColors.ErrorContainer,
+            contentColor = AppColors.Error,
+            disabledContainerColor = AppColors.SurfaceSecondary,
+            disabledContentColor = AppColors.TextDisabled
+        ),
+        contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(AppSpacing.Xs))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private data class StatusVisual(
+    val bg: Color,
+    val fg: Color,
+    val label: String,
+    val icon: ImageVector
+)
+
+/**
+ * Semantic Status Badge — pairs color with an icon indicator and concise text
+ * (never relies on color alone to convey meaning).
+ */
+@Composable
+fun StatusBadge(
+    status: String,
+    labelOverride: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val visual = when (status) {
+        "WAITING", "OPEN" -> StatusVisual(
+            AppColors.InfoContainer,
+            AppColors.Info,
+            "Waiting",
+            Icons.Outlined.HourglassEmpty
+        )
+        "CLAIMED" -> StatusVisual(
+            AppColors.AccentPurpleContainer,
+            AppColors.AccentPurple,
+            "Diambil",
+            Icons.Outlined.TaskAlt
+        )
+        "IN_PROGRESS" -> StatusVisual(
+            AppColors.WarningContainer,
+            AppColors.Warning,
+            "Dikerjakan",
+            Icons.Outlined.Schedule
+        )
+        "PENDING_QC", "REVIEWED" -> StatusVisual(
+            AppColors.PrimaryTint,
+            AppColors.PrimaryHover,
+            "Menunggu QC",
+            Icons.Outlined.Verified
+        )
+        "APPROVED", "COMPLETED", "PAID", "VERIFIED", "RESET_EXECUTED" -> StatusVisual(
+            AppColors.SuccessContainer,
+            AppColors.Success,
+            when (status) {
+                "COMPLETED" -> "Selesai"
+                "PAID" -> "Lunas"
+                "VERIFIED" -> "Terverifikasi"
+                "RESET_EXECUTED" -> "Reset Selesai"
+                else -> "Disetujui"
+            },
+            Icons.Outlined.CheckCircle
+        )
+        "REWORK", "REJECTED" -> StatusVisual(
+            AppColors.ErrorContainer,
+            AppColors.Error,
+            if (status == "REWORK") "Rework" else "Ditolak",
+            Icons.Outlined.ErrorOutline
+        )
+        "PARTIALLY_PAID" -> StatusVisual(
+            AppColors.WarningContainer,
+            AppColors.Warning,
+            "Sebagian",
+            Icons.Outlined.Schedule
+        )
+        "ARCHIVED" -> StatusVisual(
+            AppColors.SurfaceElevated,
+            AppColors.TextSecondary,
+            "Diarsipkan",
+            Icons.Outlined.Inventory2
+        )
+        "LOCKED", "DRAFT", "GENERATED" -> StatusVisual(
+            AppColors.SurfaceElevated,
+            AppColors.TextSecondary,
+            status,
+            Icons.Outlined.Inventory2
+        )
+        else -> StatusVisual(
+            AppColors.PrimaryTint,
+            AppColors.PrimaryHover,
+            status,
+            Icons.Outlined.TaskAlt
+        )
+    }
+    Surface(
+        color = visual.bg,
+        shape = RoundedCornerShape(AppRadius.Pill),
+        border = BorderStroke(1.dp, visual.fg.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = visual.icon,
+                contentDescription = null,
+                tint = visual.fg,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = labelOverride ?: visual.label,
+                color = visual.fg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Compact KPI Metric Card — uses tabular figures for exact numeric scanning.
+ */
+@Composable
+fun KpiMetricCard(
+    title: String,
+    value: String,
+    subtitle: String? = null,
+    icon: ImageVector,
+    accentColor: Color = AppColors.Primary,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val shape = RoundedCornerShape(AppRadius.Card)
+    Surface(
+        modifier = modifier
+            .then(if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier),
+        shape = shape,
+        color = AppColors.SurfacePrimary,
+        border = BorderStroke(AppComponentSize.BorderHairline, AppColors.BorderDefault)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(AppRadius.Sm))
+                        .background(accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall.tabular(),
+                color = AppColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyStateCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector = Icons.Outlined.Inbox,
+    modifier: Modifier = Modifier
+) {
+    ReShoesCard(
+        modifier = modifier,
+        containerColor = AppColors.SurfacePrimary,
+        borderColor = AppColors.BorderDefault,
+        contentPadding = PaddingValues(AppSpacing.Xl)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(AppRadius.Lg))
+                    .background(AppColors.SurfaceElevated)
+                    .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(AppIconSize.Lg)
+                )
+            }
+            Spacer(Modifier.height(AppSpacing.Sm))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(AppSpacing.Xxs))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextMuted,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+fun ServiceMixBarChart(
+    serviceMix: Map<String, Int>,
+    modifier: Modifier = Modifier
+) {
+    ReShoesCard(
+        modifier = modifier,
+        containerColor = AppColors.SurfacePrimary,
+        borderColor = AppColors.BorderDefault,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Text(
+            text = "Distribusi Layanan",
+            style = MaterialTheme.typography.titleMedium,
+            color = AppColors.TextPrimary
+        )
+        Spacer(Modifier.height(10.dp))
+        if (serviceMix.isEmpty()) {
+            Text(
+                text = "Belum ada sepatu aktif untuk ditampilkan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextMuted
+            )
+        } else {
+            val maxCount = (serviceMix.values.maxOrNull() ?: 1).coerceAtLeast(1)
+            val barColors = listOf(
+                AppColors.Primary,
+                AppColors.Success,
+                AppColors.Info,
+                AppColors.Warning,
+                AppColors.AccentPurple
+            )
+            serviceMix.entries.forEachIndexed { idx, (service, count) ->
+                val ratio = count.toFloat() / maxCount.toFloat()
+                val color = barColors[idx % barColors.size]
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = service,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(AppSpacing.Xs))
+                        Text(
+                            text = "$count pasang",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(AppRadius.Pill))
+                            .background(AppColors.SurfaceElevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(ratio.coerceIn(0.06f, 1f))
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(AppRadius.Pill))
+                                .background(color)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QcPassRateCard(
+    qcPassRate: Int,
+    reworkRate: Int,
+    totalInspections: Int,
+    modifier: Modifier = Modifier
+) {
+    ReShoesCard(
+        modifier = modifier,
+        containerColor = AppColors.SurfacePrimary,
+        borderColor = AppColors.BorderDefault,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(72.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeWidth = 8.dp.toPx()
+                    val inset = strokeWidth / 2f
+                    val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                    drawArc(
+                        color = AppColors.SurfaceElevated,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = AppColors.Success,
+                        startAngle = -90f,
+                        sweepAngle = (qcPassRate / 100f) * 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+                Text(
+                    text = "$qcPassRate%",
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Quality Control Pass Rate",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppColors.TextPrimary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "$totalInspections pemeriksaan QC tercatat",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = AppColors.TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusBadge(status = "APPROVED", labelOverride = "Lolos $qcPassRate%")
+                    StatusBadge(status = "REWORK", labelOverride = "Rework $reworkRate%")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WorkPhotoThumbnail(
+    photo: WorkPhoto,
+    size: Dp = 80.dp,
+    onClick: () -> Unit
+) {
+    val bmp: Bitmap? = remember(photo.imageBase64) {
+        Formatters.decodeBase64ToBitmap(photo.imageBase64)
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(size)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(AppRadius.Lg))
+                .background(AppColors.SurfaceSecondary)
+                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Lg)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = photo.photoType,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text("Foto", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = photo.photoType.replace("_", " "),
+            style = MaterialTheme.typography.labelSmall,
+            color = AppColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun FullScreenPhotoDialog(
+    photo: WorkPhoto,
+    onDismiss: () -> Unit
+) {
+    val bmp = remember(photo.imageBase64) { Formatters.decodeBase64ToBitmap(photo.imageBase64) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppColors.Background.copy(alpha = 0.96f))
+                .padding(AppSpacing.Md)
+        ) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(AppComponentSize.MinTouchTarget)
+                    .clip(CircleShape)
+                    .background(AppColors.SurfaceElevated)
+                    .border(1.dp, AppColors.BorderStrong, CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Tutup foto",
+                    tint = AppColors.TextPrimary
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = photo.caption ?: photo.photoType,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(420.dp)
+                            .clip(RoundedCornerShape(AppRadius.Modal))
+                            .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "${photo.shoeCode ?: ""} • ${photo.photoType}",
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = AppColors.PrimaryHover
+                )
+                if (!photo.caption.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = photo.caption,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AppColors.TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Diunggah oleh ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = AppColors.TextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ShoeQrCodeDialog(
+    shoeCode: String,
+    qrPayload: String,
+    subtitle: String,
+    onDismiss: () -> Unit
+) {
+    val matrix = remember(qrPayload) { Formatters.buildQrMatrix(qrPayload) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(AppRadius.Modal),
+            color = AppColors.ModalBackground,
+            border = BorderStroke(1.dp, AppColors.BorderStrong)
+        ) {
+            Column(
+                modifier = Modifier.padding(AppSpacing.Lg),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QrCode2,
+                        contentDescription = "QR Sepatu",
+                        tint = AppColors.PrimaryHover,
+                        modifier = Modifier.size(AppIconSize.Default)
+                    )
+                    Text(
+                        text = "Label QR Sepatu",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = AppColors.TextPrimary
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                // High-contrast light pad strictly for QR optical scanner legibility
+                Box(
+                    modifier = Modifier
+                        .size(196.dp)
+                        .clip(RoundedCornerShape(AppRadius.Card))
+                        .background(AppColors.QrPaperLight)
+                        .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Card))
+                        .padding(14.dp)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val n = matrix.size
+                        val cellW = size.width / n
+                        val cellH = size.height / n
+                        for (r in 0 until n) {
+                            for (c in 0 until n) {
+                                if (matrix[r][c]) {
+                                    drawRect(
+                                        color = AppColors.Background,
+                                        topLeft = Offset(c * cellW, r * cellH),
+                                        size = Size(cellW + 0.5f, cellH + 0.5f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(AppSpacing.Sm))
+                Text(
+                    text = shoeCode,
+                    style = MaterialTheme.typography.headlineSmall.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = qrPayload,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = AppColors.TextMuted
+                )
+                Spacer(Modifier.height(AppSpacing.Md))
+                SecondaryButton(
+                    text = "Tutup",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}

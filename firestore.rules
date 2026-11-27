@@ -1,0 +1,690 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL SECURITY HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedOwner() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 'shoesre7@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isWorkshopOwnerData(data) {
+      return isSignedIn() && (data.ownerUid == request.auth.uid || isBootstrappedOwner());
+    }
+
+    function isWorkshopMemberData(data) {
+      return isSignedIn() && (
+        request.auth.uid in data.memberUids ||
+        data.ownerUid == request.auth.uid ||
+        isBootstrappedOwner()
+      );
+    }
+
+    function isWorkshopMemberList() {
+      return isSignedIn() && (
+        request.auth.uid in resource.data.memberUids ||
+        isBootstrappedOwner()
+      );
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 50 &&
+             members[0] is string;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isOptionalString(data, 'email', 160) &&
+             isOptionalString(data, 'phone', 32) &&
+             data.role in ['OWNER', 'ADMIN', 'QC_INSPECTOR', 'TECHNICIAN'] &&
+             data.activeWorkshopOwnerUid is string && data.activeWorkshopOwnerUid.size() >= 1 && data.activeWorkshopOwnerUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTechnician(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             isOptionalString(data, 'linkedUid', 128) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             isOptionalString(data, 'phone', 32) &&
+             data.roleTitle in ['OWNER', 'ADMIN', 'QC_INSPECTOR', 'TECHNICIAN'] &&
+             data.skills is list && data.skills.size() <= 10 &&
+             (data.skills.size() == 0 || data.skills[0] is string) &&
+             data.active is bool &&
+             data.maxActiveTasks is int && data.maxActiveTasks >= 1 && data.maxActiveTasks <= 20 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceTemplate(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.code in ['REGLUE', 'DEEP_CLEAN', 'REPAINT', 'UNYELLOWING', 'SWAP_SOLE'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             isOptionalString(data, 'description', 400) &&
+             data.version is int && data.version >= 1 && data.version <= 1000 &&
+             data.active is bool &&
+             data.stages is list && data.stages.size() >= 1 && data.stages.size() <= 15 &&
+             data.stages[0] is map &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 32 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             isOptionalString(data, 'customerPhone', 32) &&
+             isOptionalString(data, 'notes', 500) &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'COMPLETED', 'ARCHIVED'] &&
+             data.totalShoes is int && data.totalShoes >= 1 && data.totalShoes <= 50 &&
+             data.archived is bool &&
+             isOptionalString(data, 'archiveBatchId', 128) &&
+             data.deadlineMillis is int && data.deadlineMillis > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidShoe(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+             data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 32 &&
+             data.shoeCode is string && data.shoeCode.size() >= 4 && data.shoeCode.size() <= 40 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60 &&
+             isOptionalString(data, 'model', 80) &&
+             isOptionalString(data, 'color', 50) &&
+             isOptionalString(data, 'material', 60) &&
+             data.serviceCode in ['REGLUE', 'DEEP_CLEAN', 'REPAINT', 'UNYELLOWING', 'SWAP_SOLE'] &&
+             data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 80 &&
+             data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 128 &&
+             data.templateVersion is int && data.templateVersion >= 1 &&
+             isOptionalString(data, 'initialConditionNotes', 500) &&
+             data.qrPayload is string && data.qrPayload.size() >= 4 && data.qrPayload.size() <= 200 &&
+             data.status in ['WAITING', 'IN_PROGRESS', 'PENDING_QC', 'REWORK', 'COMPLETED', 'ARCHIVED'] &&
+             data.currentStageIndex is int && data.currentStageIndex >= 0 && data.currentStageIndex <= 20 &&
+             data.totalStages is int && data.totalStages >= 1 && data.totalStages <= 20 &&
+             data.archived is bool &&
+             isOptionalString(data, 'archiveBatchId', 128) &&
+             data.deadlineMillis is int && data.deadlineMillis > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkAssignment(data) {
+      return data.ownerUid is string && data.ownerUid.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.orderId is string && data.orderId.size() <= 128 &&
+             data.orderNumber is string && data.orderNumber.size() <= 32 &&
+             data.shoeId is string && data.shoeId.size() <= 128 &&
+             data.shoeCode is string && data.shoeCode.size() <= 40 &&
+             data.serviceCode in ['REGLUE', 'DEEP_CLEAN', 'REPAINT', 'UNYELLOWING', 'SWAP_SOLE'] &&
+             data.serviceName is string && data.serviceName.size() <= 80 &&
+             data.stageCode is string && data.stageCode.size() <= 60 &&
+             data.stageName is string && data.stageName.size() <= 80 &&
+             data.stageOrder is int && data.stageOrder >= 0 && data.stageOrder <= 20 &&
+             data.requiredSkill is string && data.requiredSkill.size() <= 40 &&
+             data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 1440 &&
+             data.wageSnapshotRp is int && data.wageSnapshotRp >= 0 && data.wageSnapshotRp <= 10000000 &&
+             data.requireQc is bool &&
+             data.requirePhotoBefore is bool &&
+             data.requirePhotoProcess is bool &&
+             data.requirePhotoAfter is bool &&
+             data.status in ['LOCKED', 'WAITING', 'CLAIMED', 'IN_PROGRESS', 'PENDING_QC', 'APPROVED', 'REWORK', 'ARCHIVED'] &&
+             data.reworkCount is int && data.reworkCount >= 0 && data.reworkCount <= 50 &&
+             data.photoCount is int && data.photoCount >= 0 && data.photoCount <= 50 &&
+             data.archived is bool &&
+             data.deadlineMillis is int && data.deadlineMillis > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkPhoto(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+             isOptionalString(data, 'shoeId', 128) &&
+             isOptionalString(data, 'shoeCode', 40) &&
+             data.photoType in ['BEFORE', 'PROCESS', 'AFTER', 'QC_EVIDENCE', 'SHOE_INITIAL', 'PAYROLL_RECEIPT'] &&
+             data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 220000 &&
+             isOptionalString(data, 'caption', 200) &&
+             data.uploadedByUid is string && data.uploadedByUid == request.auth.uid &&
+             data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 100 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidQcInspection(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+             data.shoeId is string && data.shoeId.size() >= 1 && data.shoeId.size() <= 128 &&
+             data.shoeCode is string && data.shoeCode.size() >= 4 && data.shoeCode.size() <= 40 &&
+             data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 80 &&
+             data.stageName is string && data.stageName.size() >= 1 && data.stageName.size() <= 80 &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.inspectorId is string && data.inspectorId.size() >= 1 && data.inspectorId.size() <= 128 &&
+             data.inspectorId != data.technicianId &&
+             data.inspectorUid is string && data.inspectorUid == request.auth.uid &&
+             data.inspectorName is string && data.inspectorName.size() >= 1 && data.inspectorName.size() <= 100 &&
+             data.result in ['APPROVED', 'REJECTED'] &&
+             isOptionalString(data, 'notes', 600) &&
+             isOptionalString(data, 'rejectionReason', 500) &&
+             isOptionalString(data, 'evidencePhotoId', 128) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTechnicianEarning(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianUid is string && data.technicianUid.size() >= 1 && data.technicianUid.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+             data.shoeId is string && data.shoeId.size() >= 1 && data.shoeId.size() <= 128 &&
+             data.shoeCode is string && data.shoeCode.size() >= 4 && data.shoeCode.size() <= 40 &&
+             data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 80 &&
+             data.stageName is string && data.stageName.size() >= 1 && data.stageName.size() <= 80 &&
+             data.amountRp is int && data.amountRp >= 0 && data.amountRp <= 10000000 &&
+             data.periodMonth is string && data.periodMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             isOptionalString(data, 'payrollId', 128) &&
+             data.paidStatus in ['UNPAID', 'PARTIALLY_PAID', 'PAID'] &&
+             data.earnedAtMillis is int && data.earnedAtMillis > 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPayroll(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianUid is string && data.technicianUid.size() >= 1 && data.technicianUid.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.periodMonth is string && data.periodMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.stageCount is int && data.stageCount >= 0 && data.stageCount <= 10000 &&
+             data.grossEarningsRp is int && data.grossEarningsRp >= 0 &&
+             data.adjustmentTotalRp is int &&
+             data.totalPaidRp is int && data.totalPaidRp >= 0 &&
+             data.outstandingRp is int &&
+             data.status in ['DRAFT', 'REVIEWED', 'APPROVED', 'PARTIALLY_PAID', 'PAID'] &&
+             isOptionalString(data, 'approvedByUid', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayrollPayment(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.payrollId is string && data.payrollId.size() >= 1 && data.payrollId.size() <= 128 &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianUid is string && data.technicianUid.size() >= 1 && data.technicianUid.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.periodMonth is string && data.periodMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.amountRp is int && data.amountRp > 0 && data.amountRp <= 1000000000 &&
+             data.method is string && data.method.size() >= 2 && data.method.size() <= 40 &&
+             isOptionalString(data, 'referenceNote', 300) &&
+             isOptionalString(data, 'receiptPhotoId', 128) &&
+             data.recordedByUid is string && data.recordedByUid == request.auth.uid &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 100 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFinancialAdjustment(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.payrollId is string && data.payrollId.size() >= 1 && data.payrollId.size() <= 128 &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianUid is string && data.technicianUid.size() >= 1 && data.technicianUid.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.periodMonth is string && data.periodMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.amountRp is int && data.amountRp != 0 && data.amountRp >= -100000000 && data.amountRp <= 100000000 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidArchiveBatch(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.periodLabel is string && data.periodLabel.size() >= 3 && data.periodLabel.size() <= 60 &&
+             data.startMonth is string && data.startMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.endMonth is string && data.endMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.orderCount is int && data.orderCount >= 0 &&
+             data.shoeCount is int && data.shoeCount >= 0 &&
+             data.assignmentCount is int && data.assignmentCount >= 0 &&
+             data.photoCount is int && data.photoCount >= 0 &&
+             data.totalEarningsRp is int && data.totalEarningsRp >= 0 &&
+             data.totalPaidRp is int && data.totalPaidRp >= 0 &&
+             data.payrollClear is bool &&
+             data.qcClear is bool &&
+             data.integrityHash is string && data.integrityHash.size() >= 8 && data.integrityHash.size() <= 128 &&
+             data.status in ['GENERATED', 'VERIFIED', 'APPROVED', 'RESET_EXECUTED'] &&
+             isOptionalString(data, 'approvedByUid', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorRole in ['OWNER', 'ADMIN', 'QC_INSPECTOR', 'TECHNICIAN'] &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSystemSettings(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 80 &&
+             data.maxActiveTasksPerTech is int && data.maxActiveTasksPerTech >= 1 && data.maxActiveTasksPerTech <= 20 &&
+             data.orderSequence is int && data.orderSequence >= 0 && data.orderSequence <= 9999999 &&
+             data.biMonthlyCycleMonths is int && data.biMonthlyCycleMonths >= 1 && data.biMonthlyCycleMonths <= 12 &&
+             isOptionalString(data, 'lastArchivePeriod', 60) &&
+             isOptionalString(data, 'nextArchiveSchedule', 60) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. USERS (PII ISOLATED, NO ROLE SELF-ESCALATION) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isBootstrappedOwner());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedOwner());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'role', 'activeWorkshopOwnerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'role', 'activeWorkshopOwnerUid', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       (incoming().role == 'TECHNICIAN' || isBootstrappedOwner());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isBootstrappedOwner() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'activeWorkshopOwnerUid', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'activeWorkshopOwnerUid', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 2. TECHNICIANS ---
+    match /technicians/{technicianId} {
+      allow get: if isSignedIn() && isValidId(technicianId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(technicianId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'name', 'roleTitle', 'skills', 'active', 'maxActiveTasks', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'linkedUid', 'name', 'phone', 'roleTitle', 'skills', 'active', 'maxActiveTasks', 'createdAt', 'updatedAt']) &&
+                       isValidTechnician(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(technicianId) &&
+                       isValidTechnician(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'linkedUid', 'name', 'phone', 'roleTitle', 'skills', 'active', 'maxActiveTasks', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 3. SERVICE TEMPLATES (CONFIGURABLE & VERSIONED; TECHNICIANS CANNOT EDIT TARIFFS) ---
+    match /service_templates/{templateId} {
+      allow get: if isSignedIn() && isValidId(templateId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(templateId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'code', 'name', 'version', 'active', 'stages', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'code', 'name', 'description', 'version', 'active', 'stages', 'createdAt', 'updatedAt']) &&
+                       isValidServiceTemplate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(templateId) &&
+                       isValidServiceTemplate(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().code == existing().code &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'description', 'version', 'active', 'stages', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 4. ORDERS ---
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'orderNumber', 'customerName', 'status', 'totalShoes', 'archived', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'orderNumber', 'customerName', 'customerPhone', 'notes', 'status', 'totalShoes', 'archived', 'archiveBatchId', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
+                       isValidOrder(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isValidOrder(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().orderNumber == existing().orderNumber &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isWorkshopOwnerData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'customerName', 'customerPhone', 'notes', 'status', 'totalShoes', 'archived', 'archiveBatchId', 'deadlineMillis', 'updatedAt'])) ||
+                         (isWorkshopMemberData(existing()) &&
+                          existing().status != 'ARCHIVED' &&
+                          incoming().archived == existing().archived &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 5. SHOES ---
+    match /shoes/{shoeId} {
+      allow get: if isSignedIn() && isValidId(shoeId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(shoeId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'orderId', 'orderNumber', 'shoeCode', 'customerName', 'brand', 'serviceCode', 'serviceName', 'templateId', 'templateVersion', 'qrPayload', 'status', 'currentStageIndex', 'totalStages', 'archived', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'orderId', 'orderNumber', 'shoeCode', 'customerName', 'brand', 'model', 'color', 'material', 'serviceCode', 'serviceName', 'templateId', 'templateVersion', 'initialConditionNotes', 'qrPayload', 'status', 'currentStageIndex', 'totalStages', 'archived', 'archiveBatchId', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
+                       isValidShoe(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(shoeId) &&
+                       isValidShoe(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().orderId == existing().orderId &&
+                       incoming().shoeCode == existing().shoeCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isWorkshopOwnerData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'status', 'currentStageIndex', 'initialConditionNotes', 'archived', 'archiveBatchId', 'deadlineMillis', 'updatedAt'])) ||
+                         (isWorkshopMemberData(existing()) &&
+                          existing().status != 'ARCHIVED' &&
+                          incoming().archived == existing().archived &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentStageIndex', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 6. WORK ASSIGNMENTS (ACTION-BASED UPDATES; WAGE SNAPSHOT IMMUTABLE) ---
+    match /work_assignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'serviceCode', 'serviceName', 'stageCode', 'stageName', 'stageOrder', 'requiredSkill', 'estimatedMinutes', 'wageSnapshotRp', 'requireQc', 'requirePhotoBefore', 'requirePhotoProcess', 'requirePhotoAfter', 'status', 'reworkCount', 'photoCount', 'archived', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'shoeSummary', 'serviceCode', 'serviceName', 'stageCode', 'stageName', 'stageOrder', 'requiredSkill', 'estimatedMinutes', 'wageSnapshotRp', 'requireQc', 'requirePhotoBefore', 'requirePhotoProcess', 'requirePhotoAfter', 'status', 'technicianId', 'technicianName', 'assignedToUid', 'workNotes', 'qcRejectionReason', 'reworkCount', 'photoCount', 'archived', 'archiveBatchId', 'deadlineMillis', 'startedAtMillis', 'completedAtMillis', 'createdAt', 'updatedAt']) &&
+                       isValidWorkAssignment(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       isValidWorkAssignment(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().shoeId == existing().shoeId &&
+                       incoming().wageSnapshotRp == existing().wageSnapshotRp &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner/Admin full workflow management, reassignment, or archive reset
+                         (isWorkshopOwnerData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'status', 'technicianId', 'technicianName', 'assignedToUid', 'workNotes', 'qcRejectionReason', 'reworkCount', 'photoCount', 'archived', 'archiveBatchId', 'startedAtMillis', 'completedAtMillis', 'updatedAt'])) ||
+                         // Action 2: Technician self-assignment from WAITING -> CLAIMED
+                         (isWorkshopMemberData(existing()) &&
+                          existing().status == 'WAITING' &&
+                          incoming().status == 'CLAIMED' &&
+                          incoming().assignedToUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'technicianId', 'technicianName', 'assignedToUid', 'updatedAt'])) ||
+                         // Action 3: Assigned technician starts task, adds notes/photoCount, or submits to QC
+                         (isWorkshopMemberData(existing()) &&
+                          existing().assignedToUid == request.auth.uid &&
+                          existing().status in ['CLAIMED', 'IN_PROGRESS', 'REWORK'] &&
+                          incoming().status in ['IN_PROGRESS', 'PENDING_QC', 'CLAIMED', 'REWORK'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'workNotes', 'photoCount', 'startedAtMillis', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 7. WORK PHOTOS ---
+    match /work_photos/{photoId} {
+      allow get: if isSignedIn() && isValidId(photoId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(photoId) &&
+                       isWorkshopMemberData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'assignmentId', 'photoType', 'imageBase64', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'assignmentId', 'shoeId', 'shoeCode', 'photoType', 'imageBase64', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       isValidWorkPhoto(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 8. QC INSPECTIONS (IMMUTABLE, ANTI-SELF-APPROVAL ENFORCED) ---
+    match /qc_inspections/{inspectionId} {
+      allow get: if isSignedIn() && isValidId(inspectionId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(inspectionId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'technicianId', 'technicianName', 'inspectorId', 'inspectorUid', 'inspectorName', 'result', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'technicianId', 'technicianName', 'inspectorId', 'inspectorUid', 'inspectorName', 'result', 'notes', 'rejectionReason', 'evidencePhotoId', 'createdAt']) &&
+                       isValidQcInspection(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 9. TECHNICIAN EARNINGS (STRICT ISOLATION: OWNER OR OWN TECHNICIAN ONLY; NEVER DELETED) ---
+    match /technician_earnings/{earningId} {
+      allow get: if isSignedIn() && isValidId(earningId) && (
+        isWorkshopOwnerData(existing()) || existing().technicianUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isWorkshopOwnerData(resource.data) || resource.data.technicianUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(earningId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'technicianId', 'technicianUid', 'technicianName', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'amountRp', 'periodMonth', 'paidStatus', 'earnedAtMillis', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'technicianId', 'technicianUid', 'technicianName', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'amountRp', 'periodMonth', 'payrollId', 'paidStatus', 'earnedAtMillis', 'createdAt']) &&
+                       isValidTechnicianEarning(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(earningId) &&
+                       isValidTechnicianEarning(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().assignmentId == existing().assignmentId &&
+                       incoming().amountRp == existing().amountRp &&
+                       incoming().technicianId == existing().technicianId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['payrollId', 'paidStatus']);
+
+      allow delete: if false;
+    }
+
+    // --- 10. PAYROLLS (STRICT ISOLATION: OWNER OR OWN TECHNICIAN ONLY; NEVER DELETED) ---
+    match /payrolls/{payrollId} {
+      allow get: if isSignedIn() && isValidId(payrollId) && (
+        isWorkshopOwnerData(existing()) || existing().technicianUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isWorkshopOwnerData(resource.data) || resource.data.technicianUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(payrollId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'stageCount', 'grossEarningsRp', 'adjustmentTotalRp', 'totalPaidRp', 'outstandingRp', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'stageCount', 'grossEarningsRp', 'adjustmentTotalRp', 'totalPaidRp', 'outstandingRp', 'status', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidPayroll(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(payrollId) &&
+                       isValidPayroll(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().technicianId == existing().technicianId &&
+                       incoming().periodMonth == existing().periodMonth &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['stageCount', 'grossEarningsRp', 'adjustmentTotalRp', 'totalPaidRp', 'outstandingRp', 'status', 'approvedByUid', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 11. PAYROLL PAYMENTS (IMMUTABLE) ---
+    match /payroll_payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (
+        isWorkshopOwnerData(existing()) || existing().technicianUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isWorkshopOwnerData(resource.data) || resource.data.technicianUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'payrollId', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'amountRp', 'method', 'recordedByUid', 'recordedByName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'payrollId', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'amountRp', 'method', 'referenceNote', 'receiptPhotoId', 'recordedByUid', 'recordedByName', 'createdAt']) &&
+                       isValidPayrollPayment(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 12. FINANCIAL ADJUSTMENTS (IMMUTABLE) ---
+    match /financial_adjustments/{adjustmentId} {
+      allow get: if isSignedIn() && isValidId(adjustmentId) && (
+        isWorkshopOwnerData(existing()) || existing().technicianUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isWorkshopOwnerData(resource.data) || resource.data.technicianUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(adjustmentId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'payrollId', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'amountRp', 'reason', 'createdByUid', 'createdByName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'payrollId', 'technicianId', 'technicianUid', 'technicianName', 'periodMonth', 'amountRp', 'reason', 'createdByUid', 'createdByName', 'createdAt']) &&
+                       isValidFinancialAdjustment(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 13. ARCHIVE BATCHES (OWNER ONLY; NEVER DELETED) ---
+    match /archive_batches/{batchId} {
+      allow get: if isSignedIn() && isValidId(batchId) && isWorkshopOwnerData(existing());
+      allow list: if isWorkshopOwnerData(resource.data);
+
+      allow create: if isSignedIn() &&
+                       isValidId(batchId) &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'periodLabel', 'startMonth', 'endMonth', 'orderCount', 'shoeCount', 'assignmentCount', 'photoCount', 'totalEarningsRp', 'totalPaidRp', 'payrollClear', 'qcClear', 'integrityHash', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'periodLabel', 'startMonth', 'endMonth', 'orderCount', 'shoeCount', 'assignmentCount', 'photoCount', 'totalEarningsRp', 'totalPaidRp', 'payrollClear', 'qcClear', 'integrityHash', 'status', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidArchiveBatch(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(batchId) &&
+                       isValidArchiveBatch(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       existing().status != 'RESET_EXECUTED' &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'payrollClear', 'qcClear', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 14. AUDIT LOGS (IMMUTABLE) ---
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isWorkshopMemberData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+                       isValidAuditLog(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 15. SYSTEM SETTINGS ---
+    match /system_settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId) && isWorkshopMemberData(existing());
+      allow list: if isWorkshopMemberList();
+
+      allow create: if isSignedIn() &&
+                       isValidId(settingId) &&
+                       settingId == incoming().ownerUid &&
+                       isWorkshopOwnerData(incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'memberUids', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'memberUids', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'lastArchivePeriod', 'nextArchiveSchedule', 'createdAt', 'updatedAt']) &&
+                       isValidSystemSettings(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(settingId) &&
+                       isValidSystemSettings(incoming()) &&
+                       isWorkshopOwnerData(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'lastArchivePeriod', 'nextArchiveSchedule', 'updatedAt']);
+
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,404 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with RBAC role and active workshop reference.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "QC_INSPECTOR", "TECHNICIAN"] },
+        "activeWorkshopOwnerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "displayName", "role", "activeWorkshopOwnerUid", "createdAt", "updatedAt"]
+    },
+    "Technician": {
+      "title": "Technician",
+      "description": "Workshop technician roster profile with service skills and active task cap.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "linkedUid": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "roleTitle": { "type": "string", "enum": ["OWNER", "ADMIN", "QC_INSPECTOR", "TECHNICIAN"] },
+        "skills": { "type": "array" },
+        "active": { "type": "boolean" },
+        "maxActiveTasks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "name", "roleTitle", "skills", "active", "maxActiveTasks", "createdAt", "updatedAt"]
+    },
+    "ServiceTemplate": {
+      "title": "ServiceTemplate",
+      "description": "Configurable and versioned master shoe service workflow with stage piece-rate tariffs.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "code": { "type": "string", "enum": ["REGLUE", "DEEP_CLEAN", "REPAINT", "UNYELLOWING", "SWAP_SOLE"] },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "version": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "stages": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "code", "name", "version", "active", "stages", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer intake order containing one or more pairs of shoes.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "orderNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "COMPLETED", "ARCHIVED"] },
+        "totalShoes": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "archiveBatchId": { "type": "string" },
+        "deadlineMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "orderNumber", "customerName", "status", "totalShoes", "archived", "deadlineMillis", "createdAt", "updatedAt"]
+    },
+    "Shoe": {
+      "title": "Shoe",
+      "description": "Individual pair of shoes with unique shoe code (e.g., RS-0001-A) and workflow progress.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "shoeCode": { "type": "string" },
+        "customerName": { "type": "string" },
+        "brand": { "type": "string" },
+        "model": { "type": "string" },
+        "color": { "type": "string" },
+        "material": { "type": "string" },
+        "serviceCode": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "templateId": { "type": "string" },
+        "templateVersion": { "type": "integer" },
+        "initialConditionNotes": { "type": "string" },
+        "qrPayload": { "type": "string" },
+        "status": { "type": "string", "enum": ["WAITING", "IN_PROGRESS", "PENDING_QC", "REWORK", "COMPLETED", "ARCHIVED"] },
+        "currentStageIndex": { "type": "integer" },
+        "totalStages": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "archiveBatchId": { "type": "string" },
+        "deadlineMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "orderId", "orderNumber", "shoeCode", "customerName", "brand", "serviceCode", "serviceName", "templateId", "templateVersion", "qrPayload", "status", "currentStageIndex", "totalStages", "archived", "deadlineMillis", "createdAt", "updatedAt"]
+    },
+    "WorkAssignment": {
+      "title": "WorkAssignment",
+      "description": "Stage-level production assignment with atomic claim lock, wage snapshot, and QC state.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "shoeId": { "type": "string" },
+        "shoeCode": { "type": "string" },
+        "shoeSummary": { "type": "string" },
+        "serviceCode": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "stageCode": { "type": "string" },
+        "stageName": { "type": "string" },
+        "stageOrder": { "type": "integer" },
+        "requiredSkill": { "type": "string" },
+        "estimatedMinutes": { "type": "integer" },
+        "wageSnapshotRp": { "type": "integer" },
+        "requireQc": { "type": "boolean" },
+        "requirePhotoBefore": { "type": "boolean" },
+        "requirePhotoProcess": { "type": "boolean" },
+        "requirePhotoAfter": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["LOCKED", "WAITING", "CLAIMED", "IN_PROGRESS", "PENDING_QC", "APPROVED", "REWORK", "ARCHIVED"] },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "assignedToUid": { "type": "string" },
+        "workNotes": { "type": "string" },
+        "qcRejectionReason": { "type": "string" },
+        "reworkCount": { "type": "integer" },
+        "photoCount": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "archiveBatchId": { "type": "string" },
+        "deadlineMillis": { "type": "integer" },
+        "startedAtMillis": { "type": "integer" },
+        "completedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "orderId", "orderNumber", "shoeId", "shoeCode", "serviceCode", "serviceName", "stageCode", "stageName", "stageOrder", "requiredSkill", "estimatedMinutes", "wageSnapshotRp", "requireQc", "requirePhotoBefore", "requirePhotoProcess", "requirePhotoAfter", "status", "reworkCount", "photoCount", "archived", "deadlineMillis", "createdAt", "updatedAt"]
+    },
+    "WorkPhoto": {
+      "title": "WorkPhoto",
+      "description": "Compressed photo documentation attached to an assignment, shoe, QC inspection, or payroll receipt.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "assignmentId": { "type": "string" },
+        "shoeId": { "type": "string" },
+        "shoeCode": { "type": "string" },
+        "photoType": { "type": "string", "enum": ["BEFORE", "PROCESS", "AFTER", "QC_EVIDENCE", "SHOE_INITIAL", "PAYROLL_RECEIPT"] },
+        "imageBase64": { "type": "string" },
+        "caption": { "type": "string" },
+        "uploadedByUid": { "type": "string" },
+        "uploadedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "assignmentId", "photoType", "imageBase64", "uploadedByUid", "uploadedByName", "createdAt"]
+    },
+    "QcInspection": {
+      "title": "QcInspection",
+      "description": "Immutable Quality Control decision log with anti-self-approval constraint.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "assignmentId": { "type": "string" },
+        "shoeId": { "type": "string" },
+        "shoeCode": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "stageName": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "inspectorId": { "type": "string" },
+        "inspectorUid": { "type": "string" },
+        "inspectorName": { "type": "string" },
+        "result": { "type": "string", "enum": ["APPROVED", "REJECTED"] },
+        "notes": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "evidencePhotoId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "assignmentId", "shoeId", "shoeCode", "serviceName", "stageName", "technicianId", "technicianName", "inspectorId", "inspectorUid", "inspectorName", "result", "createdAt"]
+    },
+    "TechnicianEarning": {
+      "title": "TechnicianEarning",
+      "description": "Stage-based piece-rate earning ledger record generated only on QC approval.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianUid": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "assignmentId": { "type": "string" },
+        "shoeId": { "type": "string" },
+        "shoeCode": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "stageName": { "type": "string" },
+        "amountRp": { "type": "integer" },
+        "periodMonth": { "type": "string" },
+        "payrollId": { "type": "string" },
+        "paidStatus": { "type": "string", "enum": ["UNPAID", "PARTIALLY_PAID", "PAID"] },
+        "earnedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "technicianId", "technicianUid", "technicianName", "assignmentId", "shoeId", "shoeCode", "serviceName", "stageName", "amountRp", "periodMonth", "paidStatus", "earnedAtMillis", "createdAt"]
+    },
+    "Payroll": {
+      "title": "Payroll",
+      "description": "Monthly payroll summary per technician with approval workflow and outstanding balance.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianUid": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "periodMonth": { "type": "string" },
+        "stageCount": { "type": "integer" },
+        "grossEarningsRp": { "type": "integer" },
+        "adjustmentTotalRp": { "type": "integer" },
+        "totalPaidRp": { "type": "integer" },
+        "outstandingRp": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "REVIEWED", "APPROVED", "PARTIALLY_PAID", "PAID"] },
+        "approvedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "technicianId", "technicianUid", "technicianName", "periodMonth", "stageCount", "grossEarningsRp", "adjustmentTotalRp", "totalPaidRp", "outstandingRp", "status", "createdAt", "updatedAt"]
+    },
+    "PayrollPayment": {
+      "title": "PayrollPayment",
+      "description": "Immutable partial or full payroll payment record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "payrollId": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianUid": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "periodMonth": { "type": "string" },
+        "amountRp": { "type": "integer" },
+        "method": { "type": "string" },
+        "referenceNote": { "type": "string" },
+        "receiptPhotoId": { "type": "string" },
+        "recordedByUid": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "payrollId", "technicianId", "technicianUid", "technicianName", "periodMonth", "amountRp", "method", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "FinancialAdjustment": {
+      "title": "FinancialAdjustment",
+      "description": "Immutable auditable financial adjustment for payroll or earnings corrections.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "payrollId": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianUid": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "periodMonth": { "type": "string" },
+        "amountRp": { "type": "integer" },
+        "reason": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "payrollId", "technicianId", "technicianUid", "technicianName", "periodMonth", "amountRp", "reason", "createdByUid", "createdByName", "createdAt"]
+    },
+    "ArchiveBatch": {
+      "title": "ArchiveBatch",
+      "description": "Bi-monthly operational archive & safe reset verification record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "periodLabel": { "type": "string" },
+        "startMonth": { "type": "string" },
+        "endMonth": { "type": "string" },
+        "orderCount": { "type": "integer" },
+        "shoeCount": { "type": "integer" },
+        "assignmentCount": { "type": "integer" },
+        "photoCount": { "type": "integer" },
+        "totalEarningsRp": { "type": "integer" },
+        "totalPaidRp": { "type": "integer" },
+        "payrollClear": { "type": "boolean" },
+        "qcClear": { "type": "boolean" },
+        "integrityHash": { "type": "string" },
+        "status": { "type": "string", "enum": ["GENERATED", "VERIFIED", "APPROVED", "RESET_EXECUTED"] },
+        "approvedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "periodLabel", "startMonth", "endMonth", "orderCount", "shoeCount", "assignmentCount", "photoCount", "totalEarningsRp", "totalPaidRp", "payrollClear", "qcClear", "integrityHash", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational and financial audit trail entry.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Workshop configuration including order sequence counter, max active tasks, and bi-monthly archive cycle.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "shopName": { "type": "string" },
+        "maxActiveTasksPerTech": { "type": "integer" },
+        "orderSequence": { "type": "integer" },
+        "biMonthlyCycleMonths": { "type": "integer" },
+        "lastArchivePeriod": { "type": "string" },
+        "nextArchiveSchedule": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "shopName", "maxActiveTasksPerTech", "orderSequence", "biMonthlyCycleMonths", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profiles isolated per user UID."
+    },
+    "/technicians/{technicianId}": {
+      "schema": { "$ref": "#/entities/Technician" },
+      "description": "Workshop technicians and competency profiles."
+    },
+    "/service_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/ServiceTemplate" },
+      "description": "Configurable master service workflows with versioning."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer intake orders."
+    },
+    "/shoes/{shoeId}": {
+      "schema": { "$ref": "#/entities/Shoe" },
+      "description": "Unique shoes per order with QR payload and stage progress."
+    },
+    "/work_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/WorkAssignment" },
+      "description": "Stage-level production assignments and waiting list queue."
+    },
+    "/work_photos/{photoId}": {
+      "schema": { "$ref": "#/entities/WorkPhoto" },
+      "description": "Compressed photo documentation records."
+    },
+    "/qc_inspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/QcInspection" },
+      "description": "Immutable Quality Control inspection results."
+    },
+    "/technician_earnings/{earningId}": {
+      "schema": { "$ref": "#/entities/TechnicianEarning" },
+      "description": "Stage-based piece-rate earnings ledger."
+    },
+    "/payrolls/{payrollId}": {
+      "schema": { "$ref": "#/entities/Payroll" },
+      "description": "Monthly technician payroll records."
+    },
+    "/payroll_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PayrollPayment" },
+      "description": "Immutable payroll disbursement entries."
+    },
+    "/financial_adjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/FinancialAdjustment" },
+      "description": "Immutable financial correction/adjustment entries."
+    },
+    "/archive_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ArchiveBatch" },
+      "description": "Bi-monthly archive verification and reset records."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational and financial audit trail."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Workshop settings and atomic order sequence counter."
+    }
+  }
+}
