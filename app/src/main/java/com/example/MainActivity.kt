@@ -338,9 +338,9 @@ private fun AuthenticatedReShoesWorkspace(
                 SnackbarHost(hostState = snackbarHostState) { data ->
                     Snackbar(
                         snackbarData = data,
-                        containerColor = AppColors.ModalBackground,
-                        contentColor = AppColors.TextPrimary,
-                        actionColor = AppColors.PrimaryHover,
+                        containerColor = AppColors.DeepNavy,
+                        contentColor = AppColors.OnNavyPrimary,
+                        actionColor = AppColors.BrandGold,
                         shape = RoundedCornerShape(AppRadius.Lg)
                     )
                 }
@@ -350,10 +350,10 @@ private fun AuthenticatedReShoesWorkspace(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         HorizontalDivider(
                             thickness = AppComponentSize.BorderHairline,
-                            color = AppColors.DividerSubtle
+                            color = AppColors.OnNavyDivider
                         )
                         NavigationBar(
-                            containerColor = AppColors.SurfacePrimary,
+                            containerColor = AppColors.DeepNavy,
                             tonalElevation = 0.dp
                         ) {
                             navItems.forEach { item ->
@@ -368,8 +368,8 @@ private fun AuthenticatedReShoesWorkspace(
                                             BadgedBox(
                                                 badge = {
                                                     Badge(
-                                                        containerColor = AppColors.Primary,
-                                                        contentColor = AppColors.TextInverted
+                                                        containerColor = AppColors.BrandGold,
+                                                        contentColor = AppColors.DeepNavy
                                                     ) {
                                                         Text(
                                                             text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
@@ -403,11 +403,11 @@ private fun AuthenticatedReShoesWorkspace(
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = AppColors.PrimaryHover,
-                                        selectedTextColor = AppColors.TextPrimary,
-                                        indicatorColor = AppColors.PrimaryTint,
-                                        unselectedIconColor = AppColors.TextMuted,
-                                        unselectedTextColor = AppColors.TextMuted
+                                        selectedIconColor = AppColors.BrandGold,
+                                        selectedTextColor = AppColors.OnNavyPrimary,
+                                        indicatorColor = AppColors.BrandGold.copy(alpha = 0.18f),
+                                        unselectedIconColor = AppColors.OnNavySecondary,
+                                        unselectedTextColor = AppColors.OnNavySecondary
                                     )
                                 )
                             }
@@ -423,7 +423,7 @@ private fun AuthenticatedReShoesWorkspace(
             ) {
                 if (useNavRail && isPrimaryRoute) {
                     NavigationRail(
-                        containerColor = AppColors.SurfacePrimary,
+                        containerColor = AppColors.DeepNavy,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(Modifier.height(AppSpacing.Sm))
@@ -439,8 +439,8 @@ private fun AuthenticatedReShoesWorkspace(
                                         BadgedBox(
                                             badge = {
                                                 Badge(
-                                                    containerColor = AppColors.Primary,
-                                                    contentColor = AppColors.TextInverted
+                                                    containerColor = AppColors.BrandGold,
+                                                    contentColor = AppColors.DeepNavy
                                                 ) {
                                                     Text(
                                                         text = "${item.badgeCount}",
@@ -464,18 +464,18 @@ private fun AuthenticatedReShoesWorkspace(
                                     )
                                 },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = AppColors.PrimaryHover,
-                                    selectedTextColor = AppColors.TextPrimary,
-                                    indicatorColor = AppColors.PrimaryTint,
-                                    unselectedIconColor = AppColors.TextMuted,
-                                    unselectedTextColor = AppColors.TextMuted
+                                    selectedIconColor = AppColors.BrandGold,
+                                    selectedTextColor = AppColors.OnNavyPrimary,
+                                    indicatorColor = AppColors.BrandGold.copy(alpha = 0.18f),
+                                    unselectedIconColor = AppColors.OnNavySecondary,
+                                    unselectedTextColor = AppColors.OnNavySecondary
                                 )
                             )
                         }
                     }
                     VerticalDivider(
                         thickness = AppComponentSize.BorderHairline,
-                        color = AppColors.DividerSubtle
+                        color = AppColors.OnNavyDivider
                     )
                 }
 
@@ -758,6 +758,9 @@ private fun AuthenticatedReShoesWorkspace(
                                 onSaveTemplate = { tpl, name, desc, stages, onDone ->
                                     viewModel.saveServiceTemplate(tpl, name, desc, stages, onDone)
                                 },
+                                onCreateCustomTemplate = { name, desc, baseCode, stages, onDone ->
+                                    viewModel.createCustomServiceTemplate(name, desc, baseCode, stages, onDone)
+                                },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "technicians" -> TechniciansScreen(
@@ -822,6 +825,7 @@ private fun AuthenticatedReShoesWorkspace(
 
         if (showCreateOrderDialog && uiState.isManager) {
             CreateOrderDialog(
+                serviceTemplates = uiState.serviceTemplates,
                 onDismiss = { showCreateOrderDialog = false },
                 onCreateOrder = { customerName, customerPhone, notes, deadlineMillis, shoeInputs, billing, appContext, initialPhotos ->
                     viewModel.createOrder(
@@ -887,11 +891,11 @@ private fun CloudSyncStatusStrip(
     onReauthenticate: () -> Unit
 ) {
     val dotColor = when {
-        sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> AppColors.Error
-        !syncState.isOnline -> AppColors.Warning
-        syncState.stage == SyncStage.ERROR -> AppColors.Error
-        syncState.stage == SyncStage.SYNCING || syncState.stage == SyncStage.PENDING_WRITES -> AppColors.PrimaryHover
-        else -> AppColors.Success
+        sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> androidx.compose.ui.graphics.Color(0xFFF87171)
+        !syncState.isOnline -> AppColors.BrandGold
+        syncState.stage == SyncStage.ERROR -> androidx.compose.ui.graphics.Color(0xFFF87171)
+        syncState.stage == SyncStage.SYNCING || syncState.stage == SyncStage.PENDING_WRITES -> AppColors.BrandGold
+        else -> androidx.compose.ui.graphics.Color(0xFF34D399)
     }
     val statusText = when {
         sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> "Sesi Berakhir"
@@ -900,7 +904,7 @@ private fun CloudSyncStatusStrip(
     }
 
     Surface(
-        color = AppColors.SurfacePrimary,
+        color = AppColors.DarkNavy,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("cloud_sync_status_strip")
@@ -923,43 +927,43 @@ private fun CloudSyncStatusStrip(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = userName,
                             style = MaterialTheme.typography.labelMedium,
-                            color = AppColors.TextPrimary,
+                            color = AppColors.OnNavyPrimary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         Surface(
-                            color = AppColors.PrimaryTint,
+                            color = AppColors.BrandGold.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(AppRadius.Sm),
-                            border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.4f))
+                            border = BorderStroke(1.dp, AppColors.BrandGold.copy(alpha = 0.55f))
                         ) {
                             Text(
                                 text = roleLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.PrimaryHover,
+                                color = AppColors.BrandGold,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
                     }
                     Spacer(Modifier.width(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (uploadState.activeUploadCount > 0) {
                             Surface(
-                                color = AppColors.PrimaryTint,
+                                color = AppColors.BrandGold.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(AppRadius.Pill),
-                                border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
+                                border = BorderStroke(1.dp, AppColors.BrandGold.copy(alpha = 0.5f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -969,13 +973,13 @@ private fun CloudSyncStatusStrip(
                                     Icon(
                                         imageVector = Icons.Outlined.CloudUpload,
                                         contentDescription = "Mengunggah foto",
-                                        tint = AppColors.PrimaryHover,
-                                        modifier = Modifier.size(11.dp)
+                                        tint = AppColors.BrandGold,
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         text = "Upload ${uploadState.activeUploadCount}",
                                         style = MaterialTheme.typography.labelSmall.tabular(),
-                                        color = AppColors.PrimaryHover,
+                                        color = AppColors.BrandGold,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1
                                     )
@@ -983,9 +987,9 @@ private fun CloudSyncStatusStrip(
                             }
                         } else if (totalFailedPhotos > 0) {
                             Surface(
-                                color = AppColors.ErrorContainer,
+                                color = androidx.compose.ui.graphics.Color(0xFF45161B),
                                 shape = RoundedCornerShape(AppRadius.Pill),
-                                border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFF87171).copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(AppRadius.Pill))
                                     .clickable(onClick = onRetryAllUploads)
@@ -999,13 +1003,13 @@ private fun CloudSyncStatusStrip(
                                     Icon(
                                         imageVector = Icons.Outlined.Refresh,
                                         contentDescription = "Coba lagi upload foto gagal",
-                                        tint = AppColors.Error,
-                                        modifier = Modifier.size(11.dp)
+                                        tint = androidx.compose.ui.graphics.Color(0xFFFCA5A5),
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         text = if (isCompactPhone) "$totalFailedPhotos Gagal" else "$totalFailedPhotos Gagal • Coba Lagi",
                                         style = MaterialTheme.typography.labelSmall.tabular(),
-                                        color = AppColors.Error,
+                                        color = androidx.compose.ui.graphics.Color(0xFFFCA5A5),
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
                                     )
@@ -1013,9 +1017,9 @@ private fun CloudSyncStatusStrip(
                             }
                         } else if (totalWaitingSyncPhotos > 0) {
                             Surface(
-                                color = AppColors.WarningContainer,
+                                color = AppColors.BrandGold.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(AppRadius.Pill),
-                                border = BorderStroke(1.dp, AppColors.Warning.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, AppColors.BrandGold.copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(AppRadius.Pill))
                                     .clickable(onClick = onRetryAllUploads)
@@ -1029,13 +1033,13 @@ private fun CloudSyncStatusStrip(
                                     Icon(
                                         imageVector = Icons.Outlined.CloudUpload,
                                         contentDescription = "Foto menunggu sinkronisasi",
-                                        tint = AppColors.Warning,
-                                        modifier = Modifier.size(11.dp)
+                                        tint = AppColors.BrandGold,
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         text = if (isCompactPhone) "$totalWaitingSyncPhotos Sync" else "$totalWaitingSyncPhotos Menunggu Sync",
                                         style = MaterialTheme.typography.labelSmall.tabular(),
-                                        color = AppColors.Warning,
+                                        color = AppColors.BrandGold,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
                                     )
@@ -1081,7 +1085,7 @@ private fun CloudSyncStatusStrip(
                                 imageVector = Icons.Outlined.Warning,
                                 contentDescription = "Sesi berakhir",
                                 tint = AppColors.Error,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Sesi akun Google berakhir. Masuk ulang agar sinkronisasi kembali aktif.",
@@ -1103,7 +1107,7 @@ private fun CloudSyncStatusStrip(
 
                 HorizontalDivider(
                     thickness = AppComponentSize.BorderHairline,
-                    color = AppColors.DividerSubtle
+                    color = AppColors.OnNavyDivider
                 )
             }
         }

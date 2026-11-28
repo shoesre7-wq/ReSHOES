@@ -94,29 +94,29 @@ import com.example.util.Formatters
 import java.io.File
 
 /**
- * Standardized Dark Theme OutlinedTextField color tokens.
+ * Standardized ReShoes OutlinedTextField color tokens (Pure White fill, Cool Gray border, Deep Navy focus).
  */
 @Composable
 fun reShoesInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = AppColors.FocusRing,
-    unfocusedBorderColor = AppColors.BorderDefault,
+    unfocusedBorderColor = AppColors.BorderStrong,
     disabledBorderColor = AppColors.DividerSubtle,
     errorBorderColor = AppColors.Error,
     focusedTextColor = AppColors.TextPrimary,
     unfocusedTextColor = AppColors.TextPrimary,
     disabledTextColor = AppColors.TextDisabled,
-    focusedContainerColor = AppColors.SurfaceSecondary,
-    unfocusedContainerColor = AppColors.SurfaceSecondary,
-    disabledContainerColor = AppColors.SurfacePrimary,
-    focusedLabelColor = AppColors.PrimaryHover,
+    focusedContainerColor = AppColors.SurfacePrimary,
+    unfocusedContainerColor = AppColors.SurfacePrimary,
+    disabledContainerColor = AppColors.SurfaceSecondary,
+    focusedLabelColor = AppColors.DeepNavy,
     unfocusedLabelColor = AppColors.TextSecondary,
-    cursorColor = AppColors.Primary,
+    cursorColor = AppColors.DeepNavy,
     focusedPlaceholderColor = AppColors.TextMuted,
     unfocusedPlaceholderColor = AppColors.TextMuted
 )
 
 /**
- * Compact Dark Screen Header Bar (max 56dp visual rhythm + subtle bottom hairline).
+ * Compact ReShoes Brand Header Bar (Deep Navy #06243A with crisp Pure White title & optional Gold/Action trailing slot).
  */
 @Composable
 fun ReShoesTopBar(
@@ -129,7 +129,7 @@ fun ReShoesTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(AppColors.SurfacePrimary)
+            .background(AppColors.DeepNavy)
     ) {
         Row(
             modifier = Modifier
@@ -146,8 +146,8 @@ fun ReShoesTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Kembali",
-                        tint = AppColors.TextPrimary,
-                        modifier = Modifier.size(AppIconSize.Default)
+                        tint = AppColors.OnNavyPrimary,
+                        modifier = Modifier.size(AppIconSize.Nav)
                     )
                 }
                 Spacer(Modifier.width(AppSpacing.Xxs))
@@ -156,7 +156,7 @@ fun ReShoesTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
-                    color = AppColors.TextPrimary,
+                    color = AppColors.OnNavyPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -164,7 +164,7 @@ fun ReShoesTopBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.TextSecondary,
+                        color = AppColors.OnNavySecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -179,7 +179,7 @@ fun ReShoesTopBar(
                 )
             }
         }
-        HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+        HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.OnNavyDivider)
     }
 }
 
@@ -250,7 +250,7 @@ fun SectionHeader(
 }
 
 /**
- * High-contrast Primary CTA Button (#4F8CFF with #0B0F14 inverted text -> ~6.2:1 WCAG AA contrast).
+ * High-contrast Primary CTA Button (Deep Navy #06243A with Pure White #FFFFFF text -> 15.4:1 contrast).
  */
 @Composable
 fun PrimaryButton(
@@ -277,7 +277,7 @@ fun PrimaryButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(AppIconSize.Default)
             )
             Spacer(Modifier.width(AppSpacing.Xs))
         }
@@ -291,7 +291,50 @@ fun PrimaryButton(
 }
 
 /**
- * Secondary Neutral Action Button (#28374B surface with #344357 border and #F3F6FA text).
+ * Brand Gold Priority Accent Button (#F5C744 with Deep Navy #06243A text -> 10.8:1 contrast).
+ * Reserved exclusively for high-priority primary CTAs (e.g., Order Baru, Tambah Layanan).
+ */
+@Composable
+fun GoldAccentButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = AppComponentSize.ButtonHeight),
+        shape = RoundedCornerShape(AppRadius.Lg),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AppColors.BrandGold,
+            contentColor = AppColors.DeepNavy,
+            disabledContainerColor = AppColors.SurfaceElevated,
+            disabledContentColor = AppColors.TextDisabled
+        ),
+        contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(AppIconSize.Default)
+            )
+            Spacer(Modifier.width(AppSpacing.Xs))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Secondary Neutral Action Button (Pure White surface with Cool Gray border and Deep Navy text).
  */
 @Composable
 fun SecondaryButton(
@@ -319,7 +362,7 @@ fun SecondaryButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(AppIconSize.Default)
             )
             Spacer(Modifier.width(AppSpacing.Xs))
         }
@@ -874,26 +917,26 @@ fun WorkPhotoThumbnail(
                         .padding(4.dp)
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(AppColors.Background.copy(alpha = 0.82f)),
+                        .background(AppColors.SurfacePrimary.copy(alpha = 0.94f)),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.6.dp,
-                        color = AppColors.PrimaryHover
+                        color = AppColors.DeepNavy
                     )
                 }
             } else if (photo.isFailedUpload) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AppColors.Background.copy(alpha = 0.52f)),
+                        .background(AppColors.PhotoScrim.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (onRetryUpload != null) Icons.Outlined.Refresh else Icons.Outlined.ErrorOutline,
                         contentDescription = "Upload gagal, ketuk coba lagi",
-                        tint = AppColors.Error,
+                        tint = AppColors.OnNavyPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1004,7 +1047,7 @@ fun FullScreenPhotoDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AppColors.Background.copy(alpha = 0.96f))
+                .background(AppColors.PhotoScrim.copy(alpha = 0.96f))
                 .safeDrawingPadding()
                 .padding(AppSpacing.Md)
         ) {
@@ -1021,13 +1064,13 @@ fun FullScreenPhotoDialog(
                         modifier = Modifier
                             .size(AppComponentSize.MinTouchTarget)
                             .clip(CircleShape)
-                            .background(AppColors.SurfaceElevated)
-                            .border(1.dp, AppColors.BorderStrong, CircleShape)
+                            .background(AppColors.DeepNavy)
+                            .border(1.dp, AppColors.OnNavyDivider, CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Tutup foto",
-                            tint = AppColors.TextPrimary
+                            tint = AppColors.OnNavyPrimary
                         )
                     }
                 }
@@ -1136,14 +1179,14 @@ fun FullScreenPhotoDialog(
                     text = listOfNotNull(photo.shoeCode?.takeIf { it.isNotBlank() }, photo.photoType, catLabel)
                         .joinToString(" • "),
                     style = MaterialTheme.typography.titleMedium.tabular(),
-                    color = AppColors.PrimaryHover
+                    color = AppColors.BrandGold
                 )
                 if (!photo.caption.isNullOrBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = photo.caption,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AppColors.TextPrimary,
+                        color = AppColors.OnNavyPrimary,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -1154,9 +1197,9 @@ fun FullScreenPhotoDialog(
                     text = "Diunggah oleh ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • $statusLabel ($storageBadge)",
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     color = when {
-                        photo.isFailedUpload -> AppColors.Error
-                        photo.isWaitingSync -> AppColors.Warning
-                        else -> AppColors.TextMuted
+                        photo.isFailedUpload -> Color(0xFFFCA5A5)
+                        photo.isWaitingSync -> AppColors.BrandGold
+                        else -> AppColors.OnNavySecondary
                     },
                     textAlign = TextAlign.Center
                 )
@@ -1166,7 +1209,7 @@ fun FullScreenPhotoDialog(
                         Text(
                             text = photo.uploadError,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (photo.isFailedUpload) AppColors.Error else AppColors.Warning,
+                            color = if (photo.isFailedUpload) Color(0xFFFCA5A5) else AppColors.BrandGold,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -1240,7 +1283,7 @@ fun ShoeQrCodeDialog(
                             for (c in 0 until n) {
                                 if (matrix[r][c]) {
                                     drawRect(
-                                        color = AppColors.Background,
+                                        color = AppColors.DeepNavy,
                                         topLeft = Offset(c * cellW, r * cellH),
                                         size = Size(cellW + 0.5f, cellH + 0.5f)
                                     )

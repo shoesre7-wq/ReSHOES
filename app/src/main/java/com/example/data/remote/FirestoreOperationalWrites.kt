@@ -82,28 +82,15 @@ class FirestoreOperationalWrites(
             }
             require(customerName.isNotBlank()) { "Nama pelanggan wajib diisi." }
             require(shoeInputs.isNotEmpty()) { "Minimal 1 pasang sepatu wajib ditambahkan." }
-            require(initialPhotos.isNotEmpty()) {
-                "Minimal 1 foto kondisi awal wajib dilampirkan untuk setiap pasang sepatu."
+            if (initialPhotos.isNotEmpty()) {
+                val quotaError = OrderPhotoStorage.validateTransactionPhotoLimits(
+                    existingCount = 0,
+                    existingTotalBytes = 0L,
+                    newPhotoSizes = initialPhotos.map { it.fileSizeBytes }
+                )
+                if (quotaError != null) throw IllegalArgumentException(quotaError)
+                require(appContext != null) { "Penyimpanan foto perangkat tidak tersedia." }
             }
-            val quotaError = OrderPhotoStorage.validateTransactionPhotoLimits(
-                existingCount = 0,
-                existingTotalBytes = 0L,
-                newPhotoSizes = initialPhotos.map { it.fileSizeBytes }
-            )
-            if (quotaError != null) throw IllegalArgumentException(quotaError)
-
-            if (shoeInputs.size > 1 || initialPhotos.any { it.targetShoeIndex != null }) {
-                val missingShoeIndex = shoeInputs.indices.firstOrNull { idx ->
-                    initialPhotos.none { it.targetShoeIndex == idx }
-                }
-                if (missingShoeIndex != null) {
-                    val shoeLabel = shoeInputs[missingShoeIndex].brand.trim().ifBlank { "Sepatu #${missingShoeIndex + 1}" }
-                    throw IllegalArgumentException(
-                        "Sepatu #${missingShoeIndex + 1} ($shoeLabel) wajib memiliki minimal 1 foto tersendiri."
-                    )
-                }
-            }
-            require(appContext != null) { "Penyimpanan foto perangkat tidak tersedia." }
 
             val posSubtotalRp = shoeInputs.sumOf { it.posPriceRp.coerceAtLeast(0L) }
             val expressFeeRp = billing.expressFeeRp.coerceAtLeast(0L)
@@ -126,15 +113,18 @@ class FirestoreOperationalWrites(
 
             val uploadTasks = mutableListOf<OrderPhotoUploadTask>()
             // Stage compressed files locally first (NO Base64 written to Firestore); upload asynchronously AFTER tx commits
-            val preparedPhotos = initialPhotos.map { pending ->
-                val photoId = central.newCloudId("oph")
-                val savedPath = OrderPhotoStorage.persistToPrivateStorage(
-                    context = appContext,
-                    orderId = orderId,
-                    photoId = photoId,
-                    jpegBytes = pending.jpegBytes,
-                    mimeType = pending.mimeType
-                )
+            val preparedPhotos = if (initialPhotos.isEmpty() || appContext == null) {
+                emptyList()
+            } else {
+                initialPhotos.map { pending ->
+                    val photoId = central.newCloudId("oph")
+                    val savedPath = OrderPhotoStorage.persistToPrivateStorage(
+                        context = appContext,
+                        orderId = orderId,
+                        photoId = photoId,
+                        jpegBytes = pending.jpegBytes,
+                        mimeType = pending.mimeType
+                    )
                 writtenFiles.add(File(savedPath))
                 val localThumbPath = OrderPhotoStorage.persistThumbnailToPrivateStorage(
                     context = appContext,
@@ -204,6 +194,7 @@ class FirestoreOperationalWrites(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                }
             }
 
             val settingsRef = db.collection("system_settings").document("settings_default")
@@ -271,7 +262,8 @@ class FirestoreOperationalWrites(
                 shoeInputs.forEachIndexed { idx, input ->
                     val shoeId = shoeIds[idx]
                     val shoeCode = String.format(Locale.US, "RS-%04d-%02d", nextSeq, idx + 1)
-                    val template = activeTemplates.firstOrNull { it.code == input.serviceCode.name }
+                    val template = activeTemplates.firstOrNull { it.id == input.serviceCatalogCode }
+                        ?: activeTemplates.firstOrNull { it.code == input.serviceCode.name }
                     val stages = template?.parsedStages()?.filter { it.active }
                         ?: DefaultMasterData.defaultServiceTemplates()
                             .first { it.first == input.serviceCode }.second.second
@@ -965,15 +957,7 @@ class FirestoreOperationalWrites(
             if (actor.appRole == AppRole.TECHNICIAN && actor.linkedTechnicianId != assignment.technicianId) {
                 throw SecurityException("Anda hanya dapat mengirim tugas milik Anda sendiri ke QC.")
             }
-            if (assignment.requirePhotoBefore && photosForAssignment.none { it.photoType == PhotoType.BEFORE.name }) {
-                throw IllegalStateException("Foto BEFORE wajib diunggah sebelum mengirim ke QC.")
-            }
-            if (assignment.requirePhotoProcess && photosForAssignment.none { it.photoType == PhotoType.PROCESS.name }) {
-                throw IllegalStateException("Foto PROSES wajib diunggah sebelum mengirim ke QC.")
-            }
-            if (assignment.requirePhotoAfter && photosForAssignment.none { it.photoType == PhotoType.AFTER.name }) {
-                throw IllegalStateException("Foto AFTER wajib diunggah sebelum mengirim ke QC.")
-            }
+            // Work documentation photos are optional; technicians may submit with or without photos.
 
             val now = System.currentTimeMillis()
             val cleanNotes = workNotes.trim().take(600).ifBlank { assignment.workNotes }

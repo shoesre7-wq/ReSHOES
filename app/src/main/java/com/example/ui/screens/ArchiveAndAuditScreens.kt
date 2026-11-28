@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1246,8 +1247,8 @@ private fun InviteWorkshopAccountDialog(
                 }
                 if (selectedRole == AppRole.TECHNICIAN) {
                     Text("Slot Teknisi (1-4)", style = MaterialTheme.typography.labelMedium, color = AppColors.TextSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        techSlots.forEach { slot ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(techSlots) { slot ->
                             androidx.compose.material3.FilterChip(
                                 selected = selectedSlot == slot,
                                 onClick = { selectedSlot = slot },
@@ -1257,8 +1258,8 @@ private fun InviteWorkshopAccountDialog(
                     }
                     if (technicians.isNotEmpty()) {
                         Text("Hubungkan Profil Teknisi", style = MaterialTheme.typography.labelMedium, color = AppColors.TextSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            technicians.take(4).forEach { tech ->
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(technicians.take(4), key = { it.id }) { tech ->
                                 androidx.compose.material3.FilterChip(
                                     selected = selectedTechId == tech.id,
                                     onClick = { selectedTechId = tech.id },

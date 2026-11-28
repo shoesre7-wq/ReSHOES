@@ -3,18 +3,18 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
-private val ReShoesDarkColorScheme = darkColorScheme(
+private val ReShoesLightColorScheme = lightColorScheme(
     primary = AppColors.Primary,
     onPrimary = AppColors.TextInverted,
     primaryContainer = AppColors.PrimaryTint,
-    onPrimaryContainer = AppColors.PrimaryHover,
-    secondary = AppColors.Secondary,
-    onSecondary = AppColors.TextPrimary,
-    secondaryContainer = AppColors.SurfaceElevated,
-    onSecondaryContainer = AppColors.TextPrimary,
+    onPrimaryContainer = AppColors.DeepNavy,
+    secondary = AppColors.BrandGold,
+    onSecondary = AppColors.DeepNavy,
+    secondaryContainer = AppColors.GoldContainer,
+    onSecondaryContainer = AppColors.DeepNavy,
     tertiary = AppColors.Info,
     onTertiary = AppColors.TextInverted,
     tertiaryContainer = AppColors.InfoContainer,
@@ -25,7 +25,7 @@ private val ReShoesDarkColorScheme = darkColorScheme(
     onSurface = AppColors.TextPrimary,
     surfaceVariant = AppColors.SurfaceSecondary,
     onSurfaceVariant = AppColors.TextSecondary,
-    surfaceContainerLowest = AppColors.Background,
+    surfaceContainerLowest = AppColors.SurfacePrimary,
     surfaceContainerLow = AppColors.SurfacePrimary,
     surfaceContainer = AppColors.SurfaceSecondary,
     surfaceContainerHigh = AppColors.SurfaceElevated,
@@ -51,7 +51,7 @@ fun ReShoesTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = ReShoesDarkColorScheme,
+        colorScheme = ReShoesLightColorScheme,
         typography = Typography,
         shapes = ReShoesShapes,
         content = content

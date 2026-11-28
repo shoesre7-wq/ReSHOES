@@ -97,9 +97,11 @@ import com.example.data.ServiceCode
 import com.example.data.ServiceStageConfig
 import com.example.data.ServiceTemplate
 import com.example.data.Shoe
+import com.example.data.FinancialCategory
 import com.example.data.WhatsAppDeliveryStatus
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GoldAccentButton
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
 import com.example.ui.components.ReShoesTopBar
@@ -219,51 +221,27 @@ fun OrdersScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.SurfacePrimary)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(AppComponentSize.MinTouchTarget)
-                        .testTag("orders_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = AppColors.TextPrimary
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Order & Sepatu",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = AppColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${uiState.activeOrders.size} order aktif • ${uiState.activeShoes.size} pasang",
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = AppColors.TextSecondary
-                    )
-                }
-                Spacer(Modifier.width(AppSpacing.Xs))
-                PrimaryButton(
+        ReShoesTopBar(
+            title = "Order & Sepatu",
+            subtitle = "${uiState.activeOrders.size} order aktif • ${uiState.activeShoes.size} pasang",
+            onBack = onBack,
+            trailing = {
+                GoldAccentButton(
                     text = "Baru",
                     icon = Icons.Outlined.Add,
                     onClick = onOpenNewOrder,
                     modifier = Modifier.testTag("orders_create_button")
                 )
-            }
+            },
+            modifier = Modifier.testTag("orders_back_button")
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.SurfacePrimary)
+        ) {
+            Spacer(Modifier.height(AppSpacing.Xs))
 
             Column(
                 modifier = Modifier.padding(
@@ -865,6 +843,7 @@ private fun EditShoeFinancialsDialog(
 
 @Composable
 fun CreateOrderDialog(
+    serviceTemplates: List<ServiceTemplate> = emptyList(),
     onDismiss: () -> Unit,
     onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput, Context, List<PendingOrderPhoto>) -> Unit
 ) {
@@ -879,8 +858,17 @@ fun CreateOrderDialog(
     var discountText by remember { mutableStateOf("0") }
     var amountPaidText by remember { mutableStateOf("0") }
     var paymentMethod by remember { mutableStateOf("QRIS") }
-    val catalogGroups = remember { ReShoesMasterCatalog.items.map { it.groupName }.distinct() }
-    var selectedCatalogGroup by remember { mutableStateOf(catalogGroups.first()) }
+    val customTemplates = remember(serviceTemplates) {
+        serviceTemplates.filter { it.active && it.id.startsWith("tpl_custom_") }
+    }
+    val catalogGroups = remember(customTemplates) {
+        buildList {
+            addAll(ReShoesMasterCatalog.items.map { it.groupName }.distinct())
+            if (customTemplates.isNotEmpty()) add("Layanan Kustom")
+            add("Input Manual")
+        }
+    }
+    var selectedCatalogGroup by remember(catalogGroups) { mutableStateOf(catalogGroups.first()) }
 
     val pendingPhotos = remember { mutableStateListOf<PendingOrderPhoto>() }
     var activePhotoTargetShoeIndex by remember { mutableIntStateOf(0) }
@@ -1040,8 +1028,8 @@ fun CreateOrderDialog(
                 }
 
                 Text("Target Deadline", style = MaterialTheme.typography.labelLarge, color = AppColors.TextPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2, 3, 5, 7).forEach { days ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(1, 2, 3, 5, 7)) { days ->
                         DarkFilterChip(
                             selected = deadlineDays == days,
                             label = "${days}H",
@@ -1213,29 +1201,147 @@ fun CreateOrderDialog(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Text(
-                                text = "Pilih Layanan Katalog ($selectedCatalogGroup)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.TextSecondary
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(filteredCatalog) { cat ->
-                                    DarkFilterChip(
-                                        selected = item.serviceCatalogCode == cat.catalogCode,
-                                        label = "${cat.displayName} (${cat.defaultPosPriceRp / 1000}rb)",
-                                        onClick = {
+                            val isManualService = item.serviceCatalogCode.startsWith("MANUAL_")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isManualService) "Layanan Manual" else "Pilih Layanan ($selectedCatalogGroup)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppColors.TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                DarkFilterChip(
+                                    selected = isManualService,
+                                    label = if (isManualService) "Mode Manual Aktif" else "+ Input Manual",
+                                    onClick = {
+                                        if (isManualService) {
+                                            val fallback = ReShoesMasterCatalog.defaultForServiceCode(item.serviceCode)
                                             shoes[idx] = item.copy(
-                                                serviceCode = cat.workshopServiceCode,
-                                                serviceCatalogCode = cat.catalogCode,
-                                                catalogDisplayName = cat.displayName,
-                                                financialCategory = cat.financialCategory,
-                                                posPriceRp = cat.defaultPosPriceRp,
-                                                directMaterialCostRp = cat.defaultDirectMaterialCostRp
+                                                serviceCatalogCode = fallback.catalogCode,
+                                                catalogDisplayName = fallback.displayName,
+                                                financialCategory = fallback.financialCategory,
+                                                posPriceRp = fallback.defaultPosPriceRp,
+                                                directMaterialCostRp = fallback.defaultDirectMaterialCostRp
+                                            )
+                                        } else {
+                                            shoes[idx] = item.copy(
+                                                serviceCatalogCode = "MANUAL_${idx + 1}",
+                                                catalogDisplayName = ""
                                             )
                                         }
-                                    )
+                                        validationError = null
+                                    },
+                                    modifier = Modifier.testTag("toggle_manual_service_$idx")
+                                )
+                            }
+
+                            if (!isManualService && selectedCatalogGroup != "Input Manual") {
+                                if (selectedCatalogGroup == "Layanan Kustom") {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(customTemplates, key = { it.id }) { tpl ->
+                                            val tplStages = tpl.parsedStages().filter { it.active }
+                                            val defaultPrice = (tplStages.sumOf { it.tariffRp } * 2L).coerceAtLeast(35_000L)
+                                            val baseCode = ServiceCode.safeFrom(tpl.code)
+                                            val fallbackCat = ReShoesMasterCatalog.defaultForServiceCode(baseCode).financialCategory
+                                            DarkFilterChip(
+                                                selected = item.serviceCatalogCode == tpl.id,
+                                                label = tpl.name,
+                                                onClick = {
+                                                    shoes[idx] = item.copy(
+                                                        serviceCode = baseCode,
+                                                        serviceCatalogCode = tpl.id,
+                                                        catalogDisplayName = tpl.name,
+                                                        financialCategory = fallbackCat,
+                                                        posPriceRp = defaultPrice,
+                                                        directMaterialCostRp = 10_000L
+                                                    )
+                                                    validationError = null
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(filteredCatalog) { cat ->
+                                            DarkFilterChip(
+                                                selected = item.serviceCatalogCode == cat.catalogCode,
+                                                label = "${cat.displayName} (${cat.defaultPosPriceRp / 1000}rb)",
+                                                onClick = {
+                                                    shoes[idx] = item.copy(
+                                                        serviceCode = cat.workshopServiceCode,
+                                                        serviceCatalogCode = cat.catalogCode,
+                                                        catalogDisplayName = cat.displayName,
+                                                        financialCategory = cat.financialCategory,
+                                                        posPriceRp = cat.defaultPosPriceRp,
+                                                        directMaterialCostRp = cat.defaultDirectMaterialCostRp
+                                                    )
+                                                    validationError = null
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
+
+                            if (isManualService || selectedCatalogGroup == "Input Manual") {
+                                OutlinedTextField(
+                                    value = item.catalogDisplayName,
+                                    onValueChange = { v ->
+                                        shoes[idx] = item.copy(
+                                            serviceCatalogCode = if (item.serviceCatalogCode.startsWith("MANUAL_")) item.serviceCatalogCode else "MANUAL_${idx + 1}",
+                                            catalogDisplayName = v
+                                        )
+                                        validationError = null
+                                    },
+                                    label = { Text("Nama Layanan Manual * (cth. Jahit Sol Khusus)") },
+                                    singleLine = true,
+                                    colors = reShoesInputColors(),
+                                    shape = RoundedCornerShape(AppRadius.Lg),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("order_shoe_manual_service_$idx")
+                                )
+                                Text(
+                                    text = "Alur Pengerjaan Workshop",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppColors.TextSecondary
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(ServiceCode.entries) { code ->
+                                        DarkFilterChip(
+                                            selected = item.serviceCode == code,
+                                            label = code.displayName,
+                                            onClick = {
+                                                val defaultFin = ReShoesMasterCatalog.defaultForServiceCode(code).financialCategory
+                                                shoes[idx] = item.copy(
+                                                    serviceCode = code,
+                                                    financialCategory = defaultFin
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Kategori Laba Rugi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppColors.TextSecondary
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(FinancialCategory.entries) { finCat ->
+                                        DarkFilterChip(
+                                            selected = item.financialCategory == finCat,
+                                            label = finCat.shortLabel,
+                                            onClick = {
+                                                shoes[idx] = item.copy(financialCategory = finCat)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     value = item.posPriceRp.toString(),
@@ -1279,14 +1385,14 @@ fun CreateOrderDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            // Dedicated Per-Shoe Mandatory Photo Section
+                            // Dedicated Per-Shoe Optional Photo Section
                             val shoePhotos = pendingPhotos.filter { it.targetShoeIndex == idx }
                             Surface(
                                 color = AppColors.SurfacePrimary,
                                 shape = RoundedCornerShape(AppRadius.Md),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (shoePhotos.isEmpty()) AppColors.Warning.copy(alpha = 0.55f)
+                                    if (shoePhotos.isEmpty()) AppColors.BorderDefault
                                     else AppColors.Success.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier.fillMaxWidth()
@@ -1301,14 +1407,14 @@ fun CreateOrderDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Foto Sepatu #${idx + 1} (Wajib *)",
+                                            text = "Foto Sepatu #${idx + 1} (Opsional)",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = AppColors.TextPrimary,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         StatusBadge(
-                                            status = if (shoePhotos.isEmpty()) "REWORK" else "APPROVED",
-                                            labelOverride = if (shoePhotos.isEmpty()) "Wajib" else "${shoePhotos.size} Foto"
+                                            status = if (shoePhotos.isEmpty()) "WAITING" else "APPROVED",
+                                            labelOverride = if (shoePhotos.isEmpty()) "Opsional" else "${shoePhotos.size} Foto"
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1398,7 +1504,7 @@ fun CreateOrderDialog(
                                                             modifier = Modifier
                                                                 .align(Alignment.TopEnd)
                                                                 .size(22.dp)
-                                                                .background(AppColors.Background.copy(alpha = 0.78f), CircleShape)
+                                                                .background(AppColors.SurfacePrimary.copy(alpha = 0.94f), CircleShape)
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.Outlined.Close,
@@ -1495,26 +1601,32 @@ fun CreateOrderDialog(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DarkFilterChip(
-                        selected = amountPaidRp == 0L,
-                        label = "Belum Bayar",
-                        onClick = { amountPaidText = "0" }
-                    )
-                    DarkFilterChip(
-                        selected = totalBillRp > 0L && amountPaidRp == totalBillRp / 2L,
-                        label = "DP 50%",
-                        onClick = { amountPaidText = (totalBillRp / 2L).toString() }
-                    )
-                    DarkFilterChip(
-                        selected = totalBillRp > 0L && amountPaidRp >= totalBillRp,
-                        label = "Lunas",
-                        onClick = { amountPaidText = totalBillRp.toString() }
-                    )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        DarkFilterChip(
+                            selected = amountPaidRp == 0L,
+                            label = "Belum Bayar",
+                            onClick = { amountPaidText = "0" }
+                        )
+                    }
+                    item {
+                        DarkFilterChip(
+                            selected = totalBillRp > 0L && amountPaidRp == totalBillRp / 2L,
+                            label = "DP 50%",
+                            onClick = { amountPaidText = (totalBillRp / 2L).toString() }
+                        )
+                    }
+                    item {
+                        DarkFilterChip(
+                            selected = totalBillRp > 0L && amountPaidRp >= totalBillRp,
+                            label = "Lunas",
+                            onClick = { amountPaidText = totalBillRp.toString() }
+                        )
+                    }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("QRIS", "Transfer Bank", "Tunai").forEach { m ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("QRIS", "Transfer Bank", "Tunai")) { m ->
                         DarkFilterChip(
                             selected = paymentMethod == m,
                             label = m,
@@ -1554,18 +1666,17 @@ fun CreateOrderDialog(
 
                 HorizontalDivider(color = AppColors.DividerSubtle)
 
-                // Per-Shoe Photo Readiness Summary Strip
+                // Optional Per-Shoe Photo Summary Strip
                 val shoesWithPhotosCount = shoes.indices.count { sIdx ->
                     pendingPhotos.any { it.targetShoeIndex == sIdx }
                 }
-                val allShoesHavePhotos = shoes.isNotEmpty() && shoesWithPhotosCount == shoes.size
                 Surface(
                     color = AppColors.SurfaceSecondary,
                     shape = RoundedCornerShape(AppRadius.Md),
                     border = BorderStroke(
                         1.dp,
-                        if (allShoesHavePhotos) AppColors.Success.copy(alpha = 0.45f)
-                        else AppColors.Warning.copy(alpha = 0.55f)
+                        if (pendingPhotos.isNotEmpty()) AppColors.Success.copy(alpha = 0.45f)
+                        else AppColors.BorderDefault
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1578,25 +1689,25 @@ fun CreateOrderDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Dokumentasi Per Pasang Sepatu",
+                                text = "Dokumentasi Foto (Opsional)",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = AppColors.TextPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (allShoesHavePhotos) {
-                                    "Semua ${shoes.size} pasang sepatu sudah memiliki foto (${pendingPhotos.size} foto total)."
+                                text = if (pendingPhotos.isNotEmpty()) {
+                                    "$shoesWithPhotosCount dari ${shoes.size} sepatu dilengkapi foto (${pendingPhotos.size} foto total)."
                                 } else {
-                                    "Baru $shoesWithPhotosCount dari ${shoes.size} pasang sepatu yang memiliki foto. Unggah foto pada tiap kartu sepatu di atas."
+                                    "Foto bersifat opsional. Order dapat langsung disimpan dan foto bisa ditambah kapan saja."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (allShoesHavePhotos) AppColors.Success else AppColors.Warning
+                                color = if (pendingPhotos.isNotEmpty()) AppColors.Success else AppColors.TextSecondary
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         StatusBadge(
-                            status = if (allShoesHavePhotos) "APPROVED" else "REWORK",
-                            labelOverride = "$shoesWithPhotosCount/${shoes.size}"
+                            status = if (pendingPhotos.isNotEmpty()) "APPROVED" else "WAITING",
+                            labelOverride = if (pendingPhotos.isNotEmpty()) "${pendingPhotos.size} Foto" else "Opsional"
                         )
                     }
                 }
@@ -1611,25 +1722,21 @@ fun CreateOrderDialog(
             }
         },
         confirmButton = {
-            PrimaryButton(
+            GoldAccentButton(
                 text = "Simpan Order",
                 onClick = {
                     val trimmedName = customerName.trim()
                     if (trimmedName.isEmpty()) {
                         validationError = "Nama pelanggan wajib diisi."
-                        return@PrimaryButton
+                        return@GoldAccentButton
                     }
                     if (shoes.any { it.brand.isBlank() }) {
                         validationError = "Merk untuk setiap sepatu wajib diisi."
-                        return@PrimaryButton
+                        return@GoldAccentButton
                     }
-                    val missingPhotoShoeIdx = shoes.indices.firstOrNull { sIdx ->
-                        pendingPhotos.none { it.targetShoeIndex == sIdx }
-                    }
-                    if (missingPhotoShoeIdx != null) {
-                        val brandLabel = shoes[missingPhotoShoeIdx].brand.trim().ifBlank { "Sepatu #${missingPhotoShoeIdx + 1}" }
-                        validationError = "Sepatu #${missingPhotoShoeIdx + 1} ($brandLabel) wajib memiliki minimal 1 foto tersendiri."
-                        return@PrimaryButton
+                    if (shoes.any { it.catalogDisplayName.isBlank() }) {
+                        validationError = "Nama layanan untuk setiap sepatu wajib diisi."
+                        return@GoldAccentButton
                     }
                     val deadlineMillis = System.currentTimeMillis() + deadlineDays * 24L * 3600L * 1000L
                     onCreateOrder(
@@ -1665,12 +1772,14 @@ fun CreateOrderDialog(
 fun ServicesScreen(
     uiState: ReShoesUiState,
     onSaveTemplate: (ServiceTemplate, String, String, List<ServiceStageConfig>, () -> Unit) -> Unit,
+    onCreateCustomTemplate: (String, String, ServiceCode, List<ServiceStageConfig>, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
     var editingTemplate by remember { mutableStateOf<ServiceTemplate?>(null) }
+    var showCreateCustomDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -1679,8 +1788,18 @@ fun ServicesScreen(
     ) {
         ReShoesTopBar(
             title = "Master Layanan & Tarif",
-            subtitle = "Perubahan tarif otomatis tersimpan sebagai versi baru",
+            subtitle = "Kelola layanan bawaan & tambah layanan manual",
             onBack = onBack,
+            trailing = {
+                if (uiState.isManager) {
+                    GoldAccentButton(
+                        text = "Tambah",
+                        icon = Icons.Outlined.Add,
+                        onClick = { showCreateCustomDialog = true },
+                        modifier = Modifier.testTag("add_custom_service_button")
+                    )
+                }
+            },
             modifier = Modifier.testTag("services_back_button")
         )
 
@@ -1821,10 +1940,50 @@ fun ServicesScreen(
     editingTemplate?.let { tpl ->
         EditServiceTemplateDialog(
             template = tpl,
+            isNew = false,
             onDismiss = { editingTemplate = null },
-            onSave = { name, desc, updatedStages ->
+            onSave = { name, desc, _, updatedStages ->
                 onSaveTemplate(tpl, name, desc, updatedStages) {
                     editingTemplate = null
+                }
+            }
+        )
+    }
+
+    if (showCreateCustomDialog) {
+        val blankTemplate = remember {
+            ServiceTemplate(
+                id = "tpl_custom_draft",
+                code = ServiceCode.DEEP_CLEAN.name,
+                name = "",
+                description = "",
+                version = 0L,
+                active = true,
+                stageConfigs = listOf(
+                    ServiceStageConfig(
+                        stageCode = "CUSTOM_STAGE_1",
+                        name = "Pengerjaan Utama",
+                        description = "Tahap pengerjaan layanan manual",
+                        orderIndex = 0L,
+                        tariffRp = 20_000L,
+                        estimatedMinutes = 45L,
+                        requiredSkill = ServiceCode.DEEP_CLEAN.name,
+                        requirePhotoBefore = false,
+                        requirePhotoProcess = false,
+                        requirePhotoAfter = false,
+                        requireQc = true,
+                        active = true
+                    )
+                )
+            )
+        }
+        EditServiceTemplateDialog(
+            template = blankTemplate,
+            isNew = true,
+            onDismiss = { showCreateCustomDialog = false },
+            onSave = { name, desc, baseCode, stages ->
+                onCreateCustomTemplate(name, desc, baseCode, stages) {
+                    showCreateCustomDialog = false
                 }
             }
         )
@@ -1834,11 +1993,13 @@ fun ServicesScreen(
 @Composable
 private fun EditServiceTemplateDialog(
     template: ServiceTemplate,
+    isNew: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (String, String, List<ServiceStageConfig>) -> Unit
+    onSave: (String, String, ServiceCode, List<ServiceStageConfig>) -> Unit
 ) {
     var name by remember { mutableStateOf(template.name) }
     var description by remember { mutableStateOf(template.description ?: "") }
+    var selectedBaseCode by remember { mutableStateOf(ServiceCode.safeFrom(template.code)) }
     val stages = remember {
         mutableStateListOf<ServiceStageConfig>().apply { addAll(template.parsedStages()) }
     }
@@ -1850,7 +2011,7 @@ private fun EditServiceTemplateDialog(
         shape = RoundedCornerShape(AppRadius.Modal),
         title = {
             Text(
-                text = "Edit ${template.name} → v${template.version + 1}",
+                text = if (isNew) "Tambah Layanan Manual" else "Edit ${template.name} → v${template.version + 1}",
                 style = MaterialTheme.typography.titleLarge.tabular(),
                 color = AppColors.TextPrimary
             )
@@ -1864,22 +2025,46 @@ private fun EditServiceTemplateDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nama Layanan") },
+                    onValueChange = { name = it; errorMsg = null },
+                    label = { Text("Nama Layanan *") },
+                    placeholder = { Text("cth. Jahit Sol Custom / Leather Spa") },
                     singleLine = true,
                     colors = reShoesInputColors(),
                     shape = RoundedCornerShape(AppRadius.Lg),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("service_template_name_input")
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Deskripsi Singkat") },
+                    label = { Text("Deskripsi Singkat (Opsional)") },
                     maxLines = 2,
                     colors = reShoesInputColors(),
                     shape = RoundedCornerShape(AppRadius.Lg),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (isNew) {
+                    Text(
+                        text = "Alur Skill Teknisi Dasar",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AppColors.TextPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ServiceCode.entries) { code ->
+                            DarkFilterChip(
+                                selected = selectedBaseCode == code,
+                                label = code.displayName,
+                                onClick = {
+                                    selectedBaseCode = code
+                                    for (i in stages.indices) {
+                                        stages[i] = stages[i].copy(requiredSkill = code.name)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1892,16 +2077,16 @@ private fun EditServiceTemplateDialog(
                             val nextIdx = stages.size.toLong()
                             stages.add(
                                 ServiceStageConfig(
-                                    stageCode = "${template.code}_STAGE_${nextIdx + 1}",
+                                    stageCode = "${selectedBaseCode.name}_STAGE_${nextIdx + 1}",
                                     name = "Tahap Baru ${nextIdx + 1}",
-                                    description = "Tahap tambahan layanan ${template.name}",
+                                    description = "Tahap tambahan layanan ${name.ifBlank { selectedBaseCode.displayName }}",
                                     orderIndex = nextIdx,
                                     tariffRp = 15000L,
                                     estimatedMinutes = 30L,
-                                    requiredSkill = template.code,
-                                    requirePhotoBefore = true,
+                                    requiredSkill = selectedBaseCode.name,
+                                    requirePhotoBefore = false,
                                     requirePhotoProcess = false,
-                                    requirePhotoAfter = true,
+                                    requirePhotoAfter = false,
                                     requireQc = true,
                                     active = true
                                 )
@@ -2029,19 +2214,19 @@ private fun EditServiceTemplateDialog(
             }
         },
         confirmButton = {
-            PrimaryButton(
-                text = "Simpan Versi Baru",
+            GoldAccentButton(
+                text = if (isNew) "Simpan Layanan" else "Simpan Versi Baru",
                 onClick = {
                     if (name.isBlank()) {
                         errorMsg = "Nama layanan wajib diisi."
-                        return@PrimaryButton
+                        return@GoldAccentButton
                     }
                     if (stages.none { it.active }) {
                         errorMsg = "Minimal harus ada 1 tahap aktif."
-                        return@PrimaryButton
+                        return@GoldAccentButton
                     }
-                    val indexed = stages.mapIndexed { idx, s -> s.copy(orderIndex = idx.toLong()) }
-                    onSave(name.trim(), description.trim(), indexed)
+                    val indexed = stages.mapIndexed { idx, s -> s.copy(orderIndex = idx.toLong(), requiredSkill = selectedBaseCode.name) }
+                    onSave(name.trim(), description.trim(), selectedBaseCode, indexed)
                 },
                 modifier = Modifier.testTag("save_service_template_button")
             )

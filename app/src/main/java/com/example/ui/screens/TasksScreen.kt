@@ -73,6 +73,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesTopBar
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.WorkPhotoThumbnail
@@ -152,40 +153,31 @@ fun TasksScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
+        ReShoesTopBar(
+            title = "Tugas & Pengerjaan",
+            subtitle = "Mulai tugas, unggah foto (opsional) & kirim ke QC"
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AppColors.SurfacePrimary)
         ) {
-            Column(modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)) {
-                Text(
-                    text = "Tugas & Pengerjaan",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = AppColors.TextPrimary
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+            ) {
+                val tabs = listOf(
+                    "ACTIVE" to "Aktif & Rework",
+                    "PENDING_QC" to "Menunggu QC",
+                    "APPROVED" to "Disetujui QC",
+                    "ALL" to "Semua"
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Mulai tugas, unggah dokumentasi Before/Process/After & kirim QC",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
-                    val tabs = listOf(
-                        "ACTIVE" to "Aktif & Rework",
-                        "PENDING_QC" to "Menunggu QC",
-                        "APPROVED" to "Disetujui QC",
-                        "ALL" to "Semua"
+                items(tabs) { (key, label) ->
+                    DarkFilterChip(
+                        selected = statusFilter == key,
+                        label = label,
+                        onClick = { statusFilter = key }
                     )
-                    items(tabs) { (key, label) ->
-                        DarkFilterChip(
-                            selected = statusFilter == key,
-                            label = label,
-                            onClick = { statusFilter = key }
-                        )
-                    }
                 }
             }
             HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
@@ -552,7 +544,7 @@ private fun TaskDetailDialog(
                     }
                 }
 
-                // Required Photo Checklist
+                // Optional Photo Documentation Checklist
                 Surface(
                     color = AppColors.SurfaceSecondary,
                     shape = RoundedCornerShape(AppRadius.Lg),
@@ -560,11 +552,11 @@ private fun TaskDetailDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Syarat Dokumentasi Foto", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
+                        Text("Dokumentasi Foto Tahap (Opsional)", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
                         Text(
-                            text = "• Before: ${if (assignment.requirePhotoBefore) (if (hasBefore) "Lengkap" else "Wajib") else "Opsional"}\n" +
-                                "• Process: ${if (assignment.requirePhotoProcess) (if (hasProcess) "Lengkap" else "Wajib") else "Opsional"}\n" +
-                                "• After: ${if (assignment.requirePhotoAfter) (if (hasAfter) "Lengkap" else "Wajib") else "Opsional"}",
+                            text = "• Before: ${if (hasBefore) "Tersimpan" else "Opsional"}\n" +
+                                "• Process: ${if (hasProcess) "Tersimpan" else "Opsional"}\n" +
+                                "• After: ${if (hasAfter) "Tersimpan" else "Opsional"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.TextSecondary
                         )
@@ -583,9 +575,9 @@ private fun TaskDetailDialog(
                         )
                     }
 
-                    Text("Unggah Foto Dokumentasi", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(PhotoType.BEFORE, PhotoType.PROCESS, PhotoType.AFTER).forEach { type ->
+                    Text("Unggah Foto Dokumentasi (Opsional)", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(PhotoType.BEFORE, PhotoType.PROCESS, PhotoType.AFTER)) { type ->
                             DarkFilterChip(
                                 selected = selectedPhotoType == type,
                                 label = type.name,

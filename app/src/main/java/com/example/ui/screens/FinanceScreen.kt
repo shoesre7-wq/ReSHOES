@@ -60,6 +60,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesTopBar
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.reShoesInputColors
@@ -114,32 +115,27 @@ fun FinanceScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
+        ReShoesTopBar(
+            title = if (uiState.isTechnician) "Pendapatan & Slip Saya" else "Pendapatan & Payroll",
+            subtitle = "Stage-Based Piece Rate • Upah diakui setelah QC disetujui"
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AppColors.SurfacePrimary)
         ) {
-            Column(modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)) {
-                Text(
-                    text = if (uiState.isTechnician) "Pendapatan & Slip Saya" else "Pendapatan & Payroll",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = AppColors.TextPrimary
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Stage-Based Piece Rate • Upah diakui setelah QC disetujui",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+            ) {
+                item {
                     DarkFilterChip(
                         selected = activeTab == "EARNINGS",
                         label = "Pendapatan (${scopedEarnings.size})",
                         onClick = { activeTab = "EARNINGS" }
                     )
+                }
+                item {
                     DarkFilterChip(
                         selected = activeTab == "PAYROLL",
                         label = "Payroll Bulanan (${monthPayrolls.size})",

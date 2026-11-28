@@ -22,16 +22,13 @@ val InterFontFamily = FontFamily(
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 /**
- * Compact Dark UI Typography Scale (Inter)
- * - Display:       28sp Bold   (lineHeight 34sp)
- * - Screen Title:  22sp Bold   (lineHeight 28sp)
- * - Section Title: 16sp Semi   (lineHeight 22sp)
- * - Card Title:    14sp Semi   (lineHeight 20sp)
- * - Body:          14sp Reg    (lineHeight 20sp)
- * - Secondary:     13sp Reg    (lineHeight 18sp)
- * - Caption:       12sp Reg    (lineHeight 16sp)
- * - Small Label:   11sp Med    (lineHeight 15sp)
- * - Button:        14sp Semi   (lineHeight 20sp)
+ * ReShoes Standardized Compact Typography Scale (Inter):
+ * - Page title:     20-24sp (displayLarge 24sp, headlineLarge 22sp, headlineMedium 20sp)
+ * - Section title:  15-17sp (headlineSmall 17sp, titleLarge 16sp)
+ * - Card title:     13-15sp (titleMedium 14sp, titleSmall 13sp)
+ * - Body text:      13-14sp (bodyLarge 14sp, bodyMedium 13sp)
+ * - Table / Form:   12-13sp (labelLarge 13sp, labelMedium 12sp)
+ * - Secondary/Cap:  11-12sp (bodySmall 12sp, labelSmall 11sp)
  */
 val Typography = Typography(
     displayLarge = TextStyle(
@@ -39,65 +36,65 @@ val Typography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.35).sp
+        letterSpacing = (-0.3).sp
     ),
     headlineLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
         letterSpacing = (-0.25).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 23.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         letterSpacing = (-0.2).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
         letterSpacing = (-0.15).sp
     ),
     titleLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
         letterSpacing = (-0.1).sp
     ),
     titleMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp
+        fontSize = 14.sp,
+        lineHeight = 19.sp
     ),
     titleSmall = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp
+        fontSize = 14.sp,
+        lineHeight = 20.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     bodySmall = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp
+        fontSize = 12.sp,
+        lineHeight = 16.sp
     ),
     labelLarge = TextStyle(
         fontFamily = InterFontFamily,
@@ -108,13 +105,13 @@ val Typography = Typography(
     labelMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp
+        fontSize = 12.sp,
+        lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
-        lineHeight = 14.sp
+        fontSize = 11.sp,
+        lineHeight = 15.sp
     )
 )

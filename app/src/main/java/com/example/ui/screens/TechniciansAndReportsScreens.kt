@@ -76,8 +76,10 @@ import com.example.data.ServiceCode
 import com.example.data.Technician
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GoldAccentButton
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesTopBar
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.reShoesInputColors
@@ -108,50 +110,20 @@ fun TechniciansScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.SurfacePrimary)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(AppComponentSize.MinTouchTarget)
-                        .testTag("technicians_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = AppColors.TextPrimary
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Tim Teknisi",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = "${uiState.technicians.count { it.active }} aktif dari ${uiState.technicians.size} anggota",
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = AppColors.TextSecondary
-                    )
-                }
-                PrimaryButton(
+        ReShoesTopBar(
+            title = "Tim Teknisi",
+            subtitle = "${uiState.technicians.count { it.active }} aktif dari ${uiState.technicians.size} anggota",
+            onBack = onBack,
+            trailing = {
+                GoldAccentButton(
                     text = "Tambah",
                     icon = Icons.Outlined.Add,
                     onClick = { editingTech = null; showFormDialog = true },
                     modifier = Modifier.testTag("add_technician_button")
                 )
-            }
-            HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
-        }
+            },
+            modifier = Modifier.testTag("technicians_back_button")
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -538,44 +510,19 @@ fun ReportsScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
+        ReShoesTopBar(
+            title = "Pusat Laporan PDF",
+            subtitle = "Preview, bagikan, atau cetak 7 laporan operasional & finansial",
+            onBack = onBack,
+            modifier = Modifier.testTag("reports_back_button")
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AppColors.SurfacePrimary)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(AppComponentSize.MinTouchTarget)
-                        .testTag("reports_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = AppColors.TextPrimary
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Pusat Laporan PDF",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = "Preview, bagikan, atau cetak 7 laporan operasional & finansial",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            Spacer(Modifier.height(AppSpacing.Xs))
 
             Column(
                 modifier = Modifier.padding(
@@ -769,7 +716,7 @@ fun PdfPreviewDialog(
             border = BorderStroke(1.dp, AppColors.BorderStrong)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.background(AppColors.SurfacePrimary)) {
+                Column(modifier = Modifier.background(AppColors.DeepNavy)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -780,25 +727,25 @@ fun PdfPreviewDialog(
                             Text(
                                 text = "Preview PDF",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.PrimaryHover
+                                color = AppColors.BrandGold
                             )
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = AppColors.TextPrimary,
+                                color = AppColors.OnNavyPrimary,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         IconButton(onClick = onShare, modifier = Modifier.size(AppComponentSize.MinTouchTarget)) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Bagikan PDF", tint = AppColors.TextPrimary)
+                            Icon(Icons.Outlined.Share, contentDescription = "Bagikan PDF", tint = AppColors.OnNavyPrimary)
                         }
                         IconButton(onClick = onPrint, modifier = Modifier.size(AppComponentSize.MinTouchTarget)) {
-                            Icon(Icons.Outlined.Print, contentDescription = "Cetak PDF", tint = AppColors.TextPrimary)
+                            Icon(Icons.Outlined.Print, contentDescription = "Cetak PDF", tint = AppColors.BrandGold)
                         }
                         IconButton(onClick = onDismiss, modifier = Modifier.size(AppComponentSize.MinTouchTarget)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Tutup Preview", tint = AppColors.TextPrimary)
+                            Icon(Icons.Outlined.Close, contentDescription = "Tutup preview", tint = AppColors.OnNavyPrimary)
                         }
                     }
                     HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)

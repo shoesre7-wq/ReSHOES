@@ -1070,6 +1070,34 @@ class ReShoesViewModel(
         }
     }
 
+    fun createCustomServiceTemplate(
+        name: String,
+        description: String,
+        baseServiceCode: com.example.data.ServiceCode,
+        stages: List<ServiceStageConfig>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        val newTemplate = ServiceTemplate(
+            id = "tpl_custom_${System.currentTimeMillis()}",
+            code = baseServiceCode.name,
+            name = name.trim().take(80),
+            description = description.trim().take(300).ifBlank { null },
+            version = 0L,
+            active = true,
+            stageConfigs = stages
+        )
+        launchCloudAction(
+            mutationKey = "tpl_create_${newTemplate.id}",
+            successMsg = {
+                onSuccess()
+                "Layanan baru '$name' berhasil ditambahkan ke Master Layanan"
+            }
+        ) {
+            mgmtWrites.saveServiceTemplateVersion(actor, newTemplate, name, description, stages)
+        }
+    }
+
     fun saveTechnician(
         existingId: String?,
         name: String,

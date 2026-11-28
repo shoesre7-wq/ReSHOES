@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.FinancialCalculationEngine
 import com.example.ui.ReShoesUiState
+import com.example.ui.components.GoldAccentButton
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.QcPassRateCard
@@ -88,11 +89,11 @@ fun DashboardScreen(
         contentPadding = PaddingValues(AppSpacing.Md),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.Md)
     ) {
-        // Executive Compact Header Card
+        // Executive Compact Brand Header Card (ReShoes Deep Navy + Brand Gold CTA)
         item {
             ReShoesCard(
-                containerColor = AppColors.SurfacePrimary,
-                borderColor = AppColors.BorderDefault,
+                containerColor = AppColors.DeepNavy,
+                borderColor = AppColors.OnNavyDivider,
                 contentPadding = PaddingValues(AppSpacing.Md)
             ) {
                 Row(
@@ -102,13 +103,13 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Surface(
-                            color = AppColors.PrimaryTint,
+                            color = AppColors.BrandGold.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(AppRadius.Pill),
-                            border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
+                            border = BorderStroke(1.dp, AppColors.BrandGold.copy(alpha = 0.55f))
                         ) {
                             Text(
                                 text = "${uiState.activeViewRole.labelId.uppercase()} • $shopName",
-                                color = AppColors.PrimaryHover,
+                                color = AppColors.BrandGold,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -120,7 +121,7 @@ fun DashboardScreen(
                         Text(
                             text = "Halo, ${uiState.currentUserName}",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = AppColors.TextPrimary,
+                            color = AppColors.OnNavyPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -128,7 +129,7 @@ fun DashboardScreen(
                         Text(
                             text = "Pantau produksi, kualitas QC & upah transparan.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = AppColors.TextSecondary,
+                            color = AppColors.OnNavySecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -138,20 +139,20 @@ fun DashboardScreen(
                         painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                         contentDescription = "Logo ReShoes",
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(AppRadius.Lg))
-                            .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg))
+                            .border(1.dp, AppColors.BrandGold.copy(alpha = 0.55f), RoundedCornerShape(AppRadius.Lg))
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(AppSpacing.Md))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
                 ) {
                     if (uiState.isManager) {
-                        PrimaryButton(
+                        GoldAccentButton(
                             text = "Order Baru",
                             icon = Icons.Outlined.Add,
                             onClick = onOpenNewOrder,
@@ -168,7 +169,7 @@ fun DashboardScreen(
                                 .testTag("dashboard_reports_button")
                         )
                     } else {
-                        PrimaryButton(
+                        GoldAccentButton(
                             text = "Ambil Tugas",
                             icon = Icons.Outlined.HourglassTop,
                             onClick = { onNavigateRoute("waiting") },

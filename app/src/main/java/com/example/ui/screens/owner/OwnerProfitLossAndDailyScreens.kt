@@ -587,19 +587,19 @@ internal fun OwnerDailyOperationTab(analytics: OwnerFinancialAnalytics) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    // Header
+                    // Header (Deep Navy #06243A with Pure White bold text)
                     Row(
                         modifier = Modifier
-                            .background(AppColors.SurfaceElevated, RoundedCornerShape(AppRadius.Sm))
+                            .background(AppColors.DeepNavy, RoundedCornerShape(AppRadius.Sm))
                             .padding(vertical = 8.dp, horizontal = 8.dp)
                     ) {
-                        TableCell("Tanggal", 88.dp, AppColors.TextPrimary, bold = true)
-                        TableCell("Ord", 40.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("Psg", 40.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("Pendapatan", 96.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("Bahan", 82.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("Upah QC", 82.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("Kontribusi", 96.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
+                        TableCell("Tanggal", 88.dp, AppColors.OnNavyPrimary, bold = true)
+                        TableCell("Ord", 40.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
+                        TableCell("Psg", 40.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
+                        TableCell("Pendapatan", 96.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
+                        TableCell("Bahan", 82.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
+                        TableCell("Upah QC", 82.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
+                        TableCell("Kontribusi", 96.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
                     }
                     daily.rows.forEachIndexed { idx, row ->
                         Row(

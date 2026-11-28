@@ -2,7 +2,13 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Semantic Dark Theme Palette Aliases (Backed by AppColors single source of truth)
+// Official ReShoes Brand Palette Aliases (Backed by AppColors single source of truth)
+val ReShoesDeepNavy: Color = AppColors.DeepNavy
+val ReShoesDarkNavy: Color = AppColors.DarkNavy
+val ReShoesBrandGold: Color = AppColors.BrandGold
+val ReShoesSoftGold: Color = AppColors.SoftGold
+
+// Backward-compatible semantic aliases
 val DarkAppBackground: Color = AppColors.Background
 val DarkSurfacePrimary: Color = AppColors.SurfacePrimary
 val DarkSurfaceSecondary: Color = AppColors.SurfaceSecondary
@@ -26,7 +32,7 @@ val BorderDefault: Color = AppColors.BorderDefault
 val BorderStrong: Color = AppColors.BorderStrong
 val DividerSubtle: Color = AppColors.DividerSubtle
 
-// Semantic Status Tokens (Dark-mode calibrated surfaces + high-contrast accents)
+// Semantic Status Tokens
 val StatusSuccess: Color = AppColors.Success
 val StatusSuccessBg: Color = AppColors.SuccessContainer
 val StatusWarning: Color = AppColors.Warning

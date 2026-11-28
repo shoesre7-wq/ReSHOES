@@ -359,7 +359,7 @@ class ReShoesRepository(
         billing: PosOrderBillingInput = PosOrderBillingInput(),
         appContext: Context? = null,
         initialPhotos: List<PendingOrderPhoto> = emptyList(),
-        requireInitialPhoto: Boolean = true
+        requireInitialPhoto: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
@@ -846,15 +846,7 @@ class ReShoesRepository(
             if (actor.appRole == AppRole.TECHNICIAN && actor.linkedTechnicianId != assignment.technicianId) {
                 throw SecurityException("Anda hanya dapat mengirim tugas milik Anda sendiri ke QC.")
             }
-            if (assignment.requirePhotoBefore && photosForAssignment.none { it.photoType == PhotoType.BEFORE.name }) {
-                throw IllegalStateException("Foto BEFORE wajib diunggah sebelum mengirim ke QC.")
-            }
-            if (assignment.requirePhotoProcess && photosForAssignment.none { it.photoType == PhotoType.PROCESS.name }) {
-                throw IllegalStateException("Foto PROSES wajib diunggah sebelum mengirim ke QC.")
-            }
-            if (assignment.requirePhotoAfter && photosForAssignment.none { it.photoType == PhotoType.AFTER.name }) {
-                throw IllegalStateException("Foto AFTER wajib diunggah sebelum mengirim ke QC.")
-            }
+            // Documentation photos are optional; allow QC submission with or without photos.
 
             val now = System.currentTimeMillis()
             db.withTransaction {

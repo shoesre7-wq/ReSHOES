@@ -97,41 +97,55 @@ fun GoogleSignInScreen(
                 ReShoesCard(
                     containerColor = AppColors.SurfacePrimary,
                     borderColor = AppColors.BorderDefault,
-                    contentPadding = PaddingValues(20.dp)
+                    contentPadding = PaddingValues(0.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
-                            contentDescription = "Logo ReShoes",
+                        Column(
                             modifier = Modifier
-                                .size(72.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(18.dp))
-                        )
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "ReShoes Workshop",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = AppColors.TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                .fillMaxWidth()
+                                .background(AppColors.DeepNavy)
+                                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Lg),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
+                                contentDescription = "Logo ReShoes",
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(AppRadius.Lg))
+                                    .border(1.5.dp, AppColors.BrandGold, RoundedCornerShape(AppRadius.Lg))
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Database Pusat Multi-User Real-Time",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = AppColors.TextSecondary,
-                                textAlign = TextAlign.Center
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "ReShoes Workshop",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = AppColors.OnNavyPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Database Pusat Multi-User Real-Time",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.OnNavySecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
-
                         HorizontalDivider(
-                            thickness = AppComponentSize.BorderHairline,
-                            color = AppColors.DividerSubtle
+                            thickness = 2.dp,
+                            color = AppColors.BrandGold
                         )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpacing.Md),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+                        ) {
 
                         // Interactive Google Sign-In CTA
                         Button(
@@ -194,6 +208,7 @@ fun GoogleSignInScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
+                        }
                         }
                     }
                 }

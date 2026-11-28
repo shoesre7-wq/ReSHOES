@@ -249,26 +249,26 @@ fun OrderPhotoThumbnailBox(
                     .padding(3.dp)
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(AppColors.Background.copy(alpha = 0.82f)),
+                    .background(AppColors.SurfacePrimary.copy(alpha = 0.94f)),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(12.dp),
                     strokeWidth = 1.6.dp,
-                    color = AppColors.PrimaryHover
+                    color = AppColors.DeepNavy
                 )
             }
         } else if (photo?.isFailedUpload == true) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(AppColors.Background.copy(alpha = 0.52f)),
+                    .background(AppColors.PhotoScrim.copy(alpha = 0.56f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (onRetryUpload != null) Icons.Outlined.Refresh else Icons.Outlined.ErrorOutline,
                     contentDescription = "Upload foto gagal, ketuk coba lagi",
-                    tint = AppColors.Error,
+                    tint = AppColors.OnNavyPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -279,7 +279,7 @@ fun OrderPhotoThumbnailBox(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(AppColors.ErrorContainer.copy(alpha = 0.92f))
+                    .background(AppColors.ErrorContainer.copy(alpha = 0.95f))
                     .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -297,7 +297,7 @@ fun OrderPhotoThumbnailBox(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(AppColors.WarningContainer.copy(alpha = 0.92f))
+                    .background(AppColors.WarningContainer.copy(alpha = 0.95f))
                     .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -315,14 +315,14 @@ fun OrderPhotoThumbnailBox(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(AppColors.Background.copy(alpha = 0.72f))
+                    .background(AppColors.DeepNavy.copy(alpha = 0.86f))
                     .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Utama",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.PrimaryHover,
+                    color = AppColors.BrandGold,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -388,7 +388,7 @@ fun OrderPhotoFullScreenDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AppColors.Background.copy(alpha = 0.96f))
+                .background(AppColors.PhotoScrim.copy(alpha = 0.96f))
                 .safeDrawingPadding()
                 .padding(AppSpacing.Md)
         ) {
@@ -405,14 +405,14 @@ fun OrderPhotoFullScreenDialog(
                         modifier = Modifier
                             .size(AppComponentSize.MinTouchTarget)
                             .clip(CircleShape)
-                            .background(AppColors.SurfaceElevated)
-                            .border(1.dp, AppColors.BorderStrong, CircleShape)
+                            .background(AppColors.DeepNavy)
+                            .border(1.dp, AppColors.OnNavyDivider, CircleShape)
                             .testTag("order_photo_close_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Tutup pratinjau foto",
-                            tint = AppColors.TextPrimary
+                            tint = AppColors.OnNavyPrimary
                         )
                     }
                 }
@@ -522,14 +522,14 @@ fun OrderPhotoFullScreenDialog(
                     text = listOfNotNull(orderNumber, docLabel, if (photo.isPrimary) "Foto Utama" else null)
                         .joinToString(" • "),
                     style = MaterialTheme.typography.titleMedium.tabular(),
-                    color = AppColors.PrimaryHover
+                    color = AppColors.BrandGold
                 )
                 if (!photo.caption.isNullOrBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = photo.caption,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AppColors.TextPrimary,
+                        color = AppColors.OnNavyPrimary,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -541,9 +541,9 @@ fun OrderPhotoFullScreenDialog(
                     text = "Diunggah ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • ${kb} KB • $statusLabel ($storageBadge)",
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     color = when {
-                        photo.isFailedUpload -> AppColors.Error
-                        photo.isWaitingSync -> AppColors.Warning
-                        else -> AppColors.TextMuted
+                        photo.isFailedUpload -> Color(0xFFFCA5A5)
+                        photo.isWaitingSync -> AppColors.BrandGold
+                        else -> AppColors.OnNavySecondary
                     },
                     textAlign = TextAlign.Center
                 )
@@ -553,7 +553,7 @@ fun OrderPhotoFullScreenDialog(
                         Text(
                             text = photo.uploadError,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (photo.isFailedUpload) AppColors.Error else AppColors.Warning,
+                            color = if (photo.isFailedUpload) Color(0xFFFCA5A5) else AppColors.BrandGold,
                             textAlign = TextAlign.Center
                         )
                     }

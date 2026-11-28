@@ -5,69 +5,94 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Global Design System Tokens — Premium Compact Dark UI
- * Single source of truth for Color, Spacing, Radius, Elevation, Icon,
- * Component Dimensions, Motion, Responsive Breakpoints, and Accessibility.
+ * Global Design System Tokens — ReShoes Professional Business UI
+ * Official ReShoes Brand Palette:
+ * - Deep Navy:  #06243A (navigation, identity, headers, primary actions)
+ * - Dark Navy:  #031827 (top status strip, deep contrast accents, photo scrim)
+ * - Brand Gold: #F5C744 (high-priority CTA & active brand accents only)
+ * - Soft Gold:  #E7B83F (subtle gold accent & secondary highlight)
+ * - Pure White: #FFFFFF (cards, forms, modals, crisp workspace surfaces)
+ * - Off White:  #F4F6F7 (workspace canvas, nested cards, alternating rows)
+ * - Cool Gray:  #D9E0E5 (1dp hairline borders & dividers)
+ * - Slate Gray: #667887 (secondary metadata & captions)
  */
 object AppColors {
-    // 4.1 Background & Surface Hierarchy (Layered dark surfaces — never pure #000000)
-    val Background = Color(0xFF0B0F14)
-    val SurfacePrimary = Color(0xFF111821)
-    val SurfaceSecondary = Color(0xFF151E29)
-    val SurfaceElevated = Color(0xFF1B2634)
-    val ModalBackground = Color(0xFF202C3B)
+    // 1. Official ReShoes Brand Primitives
+    val DeepNavy = Color(0xFF06243A)
+    val DarkNavy = Color(0xFF031827)
+    val BrandGold = Color(0xFFF5C744)
+    val SoftGold = Color(0xFFE7B83F)
+    val GoldContainer = Color(0xFFFEF7DC)
+    val OnNavyPrimary = Color(0xFFFFFFFF)
+    val OnNavySecondary = Color(0xFFC2D0DC)
+    val OnNavyMuted = Color(0xFF8EA5B8)
+    val OnNavyDivider = Color(0xFF143852)
+    val PhotoScrim = Color(0xFF031827)
 
-    // 4.2 Typography Colors
-    val TextPrimary = Color(0xFFF3F6FA)
-    val TextSecondary = Color(0xFFA6B2C2)
-    val TextMuted = Color(0xFF748195)
-    val TextDisabled = Color(0xFF586575)
-    val TextInverted = Color(0xFF0B0F14)
+    // 2. Background & Surface Hierarchy (Clean Professional Light Workspace)
+    val Background = Color(0xFFF4F6F7)        // Off White workspace
+    val SurfacePrimary = Color(0xFFFFFFFF)    // Pure White cards & panels
+    val SurfaceSecondary = Color(0xFFF4F6F7)  // Off White nested containers
+    val SurfaceElevated = Color(0xFFEBF0F4)   // Subtle cool tint for summary bars
+    val ModalBackground = Color(0xFFFFFFFF)   // Pure White dialogs & sheets
 
-    // 4.3 Brand & Interaction Colors
-    val Primary = Color(0xFF4F8CFF)
-    val PrimaryHover = Color(0xFF6AA2FF)
-    val PrimaryPressed = Color(0xFF3976E6)
-    val PrimaryTint = Color(0xFF16253E)
-    val Secondary = Color(0xFF28374B)
-    val FocusRing = Color(0xFF78A8FF)
+    // 3. Typography Colors (WCAG 2.2 AA >= 4.5:1 on White & Off White)
+    val TextPrimary = Color(0xFF06243A)       // Deep Navy (~15.4:1 on white)
+    val TextSecondary = Color(0xFF516474)     // Deepened Slate (~6.1:1 on white, ~5.6:1 on off-white)
+    val TextMuted = Color(0xFF667887)         // Official Slate Gray (~4.55:1 on white)
+    val TextDisabled = Color(0xFF9AA8B3)
+    val TextInverted = Color(0xFFFFFFFF)      // Pure White on Navy & Semantic buttons
 
-    // 4.4 Semantic Colors & Dark Tinted Surface Containers
-    val Success = Color(0xFF27C58B)
-    val SuccessContainer = Color(0xFF122C24)
-    val Warning = Color(0xFFF4B84A)
-    val WarningContainer = Color(0xFF2C2314)
-    val Error = Color(0xFFF06A73)
-    val ErrorContainer = Color(0xFF2F181C)
-    val Info = Color(0xFF49B6D8)
-    val InfoContainer = Color(0xFF132732)
-    val AccentPurple = Color(0xFFA78BFA)
-    val AccentPurpleContainer = Color(0xFF221D36)
+    // 4. Brand & Interaction Colors
+    val Primary = Color(0xFF06243A)           // Deep Navy primary buttons & active states
+    val PrimaryHover = Color(0xFF0B3A5C)      // Crisp Navy highlight for codes, links & totals on light UI
+    val PrimaryPressed = Color(0xFF031827)    // Dark Navy pressed state
+    val PrimaryTint = Color(0xFFE8EFF5)       // Soft Navy tint for selected pills & badges
+    val Secondary = Color(0xFFFFFFFF)         // Pure White secondary button fill
+    val FocusRing = Color(0xFF06243A)         // Deep Navy focus outline
 
-    // 4.5 Border & Divider Tokens
-    val BorderDefault = Color(0xFF263241)
-    val BorderStrong = Color(0xFF344357)
-    val DividerSubtle = Color(0xFF202B38)
+    // 5. Semantic Status Colors (Light-mode calibrated, WCAG AA >= 4.5:1)
+    val Success = Color(0xFF15803D)           // Green (success / approved / paid)
+    val SuccessContainer = Color(0xFFECFDF3)
+    val Warning = Color(0xFFB86209)           // Orange (warning / attention / pending)
+    val WarningContainer = Color(0xFFFFF7E6)
+    val Error = Color(0xFFDC2626)             // Red (error / overdue / rework / destructive)
+    val ErrorContainer = Color(0xFFFEF2F2)
+    val Info = Color(0xFF0369A1)              // Info blue (waiting / neutral status)
+    val InfoContainer = Color(0xFFEFF6FF)
+    val AccentPurple = Color(0xFF6D28D9)      // Claimed task badge accent
+    val AccentPurpleContainer = Color(0xFFF5F3FF)
+
+    // 6. Border & Divider Tokens
+    val BorderDefault = Color(0xFFD9E0E5)     // Official Cool Gray
+    val BorderStrong = Color(0xFFBCC8D2)      // Stronger border for buttons & inputs
+    val DividerSubtle = Color(0xFFE4E9EE)     // Hairline divider inside cards
 
     // Utility: QR high-contrast light pad for optical scanner reliability
-    val QrPaperLight = Color(0xFFF8FAFC)
+    val QrPaperLight = Color(0xFFFFFFFF)
 }
 
+/**
+ * Strict 4dp Spacing Scale: 4, 8, 12, 16, 20, 24dp.
+ */
 object AppSpacing {
     val Xxs: Dp = 4.dp
-    val Xs: Dp = 6.dp
-    val Sm: Dp = 10.dp
+    val Xs: Dp = 8.dp
+    val Sm: Dp = 8.dp
     val Md: Dp = 12.dp
     val Lg: Dp = 16.dp
     val Xl: Dp = 20.dp
-    val Xxl: Dp = 28.dp
+    val Xxl: Dp = 24.dp
 }
 
+/**
+ * Clean, understated border radii (8-12dp cards, 12-16dp modals).
+ */
 object AppRadius {
-    val Sm: Dp = 6.dp
+    val Sm: Dp = 4.dp
     val Md: Dp = 8.dp
-    val Lg: Dp = 10.dp
-    val Card: Dp = 12.dp
+    val Lg: Dp = 8.dp
+    val Card: Dp = 10.dp
     val Modal: Dp = 14.dp
     val Pill: Dp = 999.dp
 }
@@ -79,24 +104,30 @@ object AppElevation {
     val Modal: Dp = 4.dp
 }
 
+/**
+ * Standardized Material Outlined Icon Scale:
+ * - Table / inline: 16dp
+ * - Buttons: 18dp
+ * - Main navigation: 20-22dp
+ */
 object AppIconSize {
-    val Xs: Dp = 13.dp
-    val Sm: Dp = 15.dp
+    val Xs: Dp = 14.dp
+    val Sm: Dp = 16.dp
     val Default: Dp = 18.dp
     val Nav: Dp = 20.dp
     val Lg: Dp = 22.dp
-    val EmptyHero: Dp = 26.dp
+    val EmptyHero: Dp = 24.dp
 }
 
 object AppComponentSize {
     val MinTouchTarget: Dp = 48.dp
-    val ButtonHeight: Dp = 44.dp
-    val CompactButtonHeight: Dp = 40.dp
+    val ButtonHeight: Dp = 42.dp
+    val CompactButtonHeight: Dp = 36.dp
     val InputHeight: Dp = 48.dp
     val TopBarHeight: Dp = 48.dp
-    val NavBarHeight: Dp = 58.dp
+    val NavBarHeight: Dp = 56.dp
     val BorderHairline: Dp = 1.dp
-    val MaxContentWidth: Dp = 680.dp
+    val MaxContentWidth: Dp = 960.dp
 }
 
 object AppMotion {
@@ -110,6 +141,7 @@ object AppBreakpoints {
     val CompactStandard: Dp = 390.dp
     val CompactLarge: Dp = 430.dp
     val TabletRail: Dp = 640.dp
+    val DesktopWide: Dp = 1200.dp
 }
 
 object AppAccessibility {

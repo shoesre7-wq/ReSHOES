@@ -55,6 +55,7 @@ import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesTopBar
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppComponentSize
@@ -92,40 +93,33 @@ fun WaitingListScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        // Compact Dark Header + Service Filter Bar
+        // ReShoes Deep Navy Header + Compact White Filter Strip
+        ReShoesTopBar(
+            title = "Waiting List Produksi",
+            subtitle = "${waitingItems.size} tahapan siap diklaim • Maks $maxActiveCap tugas aktif/teknisi"
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AppColors.SurfacePrimary)
         ) {
-            Column(modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)) {
-                Text(
-                    text = "Waiting List Produksi",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = AppColors.TextPrimary
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${waitingItems.size} tahapan siap diklaim • Maks $maxActiveCap tugas aktif/teknisi",
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = AppColors.TextSecondary
-                )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
-                    item {
-                        DarkFilterChip(
-                            selected = selectedService == "ALL",
-                            label = "Semua",
-                            onClick = { selectedService = "ALL" }
-                        )
-                    }
-                    items(ServiceCode.entries) { service ->
-                        DarkFilterChip(
-                            selected = selectedService == service.name,
-                            label = service.displayName,
-                            onClick = { selectedService = service.name }
-                        )
-                    }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+            ) {
+                item {
+                    DarkFilterChip(
+                        selected = selectedService == "ALL",
+                        label = "Semua",
+                        onClick = { selectedService = "ALL" }
+                    )
+                }
+                items(ServiceCode.entries) { service ->
+                    DarkFilterChip(
+                        selected = selectedService == service.name,
+                        label = service.displayName,
+                        onClick = { selectedService = service.name }
+                    )
                 }
             }
             HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
@@ -297,22 +291,23 @@ internal fun DarkFilterChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         },
         shape = RoundedCornerShape(AppRadius.Md),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = AppColors.SurfaceSecondary,
+            containerColor = AppColors.SurfacePrimary,
             labelColor = AppColors.TextSecondary,
-            selectedContainerColor = AppColors.PrimaryTint,
-            selectedLabelColor = AppColors.PrimaryHover
+            selectedContainerColor = AppColors.DeepNavy,
+            selectedLabelColor = AppColors.OnNavyPrimary
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
             selected = selected,
             borderColor = AppColors.BorderDefault,
-            selectedBorderColor = AppColors.Primary,
+            selectedBorderColor = AppColors.DeepNavy,
             borderWidth = 1.dp,
             selectedBorderWidth = 1.dp
         )
