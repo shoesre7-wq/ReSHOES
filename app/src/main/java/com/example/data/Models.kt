@@ -283,6 +283,7 @@ data class WorkAssignment(
 data class WorkPhoto(
     val id: String = "",
     val assignmentId: String = "",
+    val transactionId: String? = null,
     val shoeId: String? = null,
     val shoeCode: String? = null,
     val photoType: String = PhotoType.BEFORE.name,
@@ -291,7 +292,13 @@ data class WorkPhoto(
     val uploadedById: String = "",
     val uploadedByName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    // Additive Firebase Storage & async upload metadata (defaults preserve legacy Base64 records)
+    // Additive Google Drive & Firebase Storage async upload metadata (defaults preserve legacy records)
+    val storageProvider: String? = null,
+    val driveFileId: String? = null,
+    val driveThumbFileId: String? = null,
+    val driveFolderId: String? = null,
+    val driveFileName: String? = null,
+    val driveCategory: String? = null,
     val storagePath: String? = null,
     val downloadUrl: String? = null,
     val thumbnailPath: String? = null,
@@ -300,11 +307,14 @@ data class WorkPhoto(
     val mimeType: String = "image/jpeg",
     val fileSizeBytes: Long = 0L,
     val uploadStatus: String = PhotoUploadStatus.UPLOADED.name,
-    val uploadError: String? = null
+    val uploadError: String? = null,
+    val retryCount: Int = 0
 ) {
     val uploadStatusEnum: PhotoUploadStatus get() = PhotoUploadStatus.safeFrom(uploadStatus)
     val isFailedUpload: Boolean get() = uploadStatusEnum == PhotoUploadStatus.FAILED
+    val isWaitingSync: Boolean get() = uploadStatusEnum == PhotoUploadStatus.WAITING_SYNC
     val isUploading: Boolean get() = uploadStatusEnum == PhotoUploadStatus.PENDING || uploadStatusEnum == PhotoUploadStatus.UPLOADING
+    val isGoogleDriveBacked: Boolean get() = storageProvider == ImageStorageProvider.GOOGLE_DRIVE.name || !driveFileId.isNullOrBlank()
 }
 
 data class QcInspection(
@@ -426,9 +436,15 @@ data class SystemSettings(
     val biMonthlyCycleMonths: Long = 2L,
     val lastArchivePeriod: String? = null,
     val nextArchiveSchedule: String? = null,
+    val imageStorageProvider: String = ImageStorageProvider.GOOGLE_DRIVE.name,
+    val driveWebAppUrl: String? = null,
+    val driveRootFolderId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val storageProviderEnum: ImageStorageProvider get() = ImageStorageProvider.safeFrom(imageStorageProvider)
+    val hasConfiguredDriveEndpoint: Boolean get() = !driveWebAppUrl.isNullOrBlank()
+}
 
 data class NewShoeInput(
     val brand: String,

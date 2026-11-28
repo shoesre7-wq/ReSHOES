@@ -189,25 +189,43 @@
     },
     "WorkPhoto": {
       "title": "WorkPhoto",
-      "description": "Compressed technician/QC photo documentation attached to a work assignment.",
+      "description": "Compressed technician/QC/payroll photo documentation stored in Owner Google Drive (or legacy Firebase Storage/Base64).",
       "type": "object",
       "properties": {
         "workshopId": { "type": "string", "enum": ["reshoes_main"] },
         "assignmentId": { "type": "string" },
+        "transactionId": { "type": "string" },
         "shoeId": { "type": "string" },
         "shoeCode": { "type": "string" },
         "photoType": { "type": "string", "enum": ["BEFORE", "PROCESS", "AFTER", "QC_EVIDENCE", "SHOE_INITIAL", "PAYROLL_RECEIPT"] },
         "imageBase64": { "type": "string" },
+        "storageProvider": { "type": "string", "enum": ["GOOGLE_DRIVE", "FIREBASE_STORAGE", "LEGACY_BASE64"] },
+        "driveFileId": { "type": "string" },
+        "driveThumbFileId": { "type": "string" },
+        "driveFolderId": { "type": "string" },
+        "driveFileName": { "type": "string" },
+        "driveCategory": { "type": "string", "enum": ["01_FOTO_AWAL", "02_FOTO_KERUSAKAN", "03_FOTO_PROSES", "04_FOTO_HASIL", "03_BUKTI_TRANSAKSI"] },
+        "storagePath": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "thumbnailPath": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "localFilePath": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "uploadStatus": { "type": "string", "enum": ["PENDING", "UPLOADING", "UPLOADED", "FAILED", "WAITING_SYNC"] },
+        "uploadError": { "type": "string" },
+        "retryCount": { "type": "integer" },
         "caption": { "type": "string" },
         "uploadedByUid": { "type": "string" },
         "uploadedByName": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["workshopId", "assignmentId", "photoType", "imageBase64", "uploadedByUid", "uploadedByName", "createdAt"]
+      "required": ["workshopId", "assignmentId", "photoType", "uploadStatus", "uploadedByUid", "uploadedByName", "createdAt"]
     },
     "OrderPhoto": {
       "title": "OrderPhoto",
-      "description": "POS intake shoe condition photo metadata and compressed thumbnail synced across all workshop devices.",
+      "description": "POS intake shoe condition photo metadata linked to Owner Google Drive File ID (with legacy compatibility).",
       "type": "object",
       "properties": {
         "workshopId": { "type": "string", "enum": ["reshoes_main"] },
@@ -215,16 +233,30 @@
         "shoeId": { "type": "string" },
         "filePath": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
+        "storageProvider": { "type": "string", "enum": ["GOOGLE_DRIVE", "FIREBASE_STORAGE", "LEGACY_BASE64"] },
+        "driveFileId": { "type": "string" },
+        "driveThumbFileId": { "type": "string" },
+        "driveFolderId": { "type": "string" },
+        "driveFileName": { "type": "string" },
+        "driveCategory": { "type": "string", "enum": ["01_FOTO_AWAL", "02_FOTO_KERUSAKAN", "03_FOTO_PROSES", "04_FOTO_HASIL", "03_BUKTI_TRANSAKSI"] },
+        "storagePath": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "thumbnailPath": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
         "mimeType": { "type": "string" },
         "fileSizeBytes": { "type": "integer" },
-        "docType": { "type": "string", "enum": ["INITIAL_CONDITION", "PROCESS", "FINAL_RESULT"] },
+        "docType": { "type": "string", "enum": ["INITIAL_CONDITION", "DAMAGE_DETAIL", "PROCESS", "FINAL_RESULT"] },
         "isPrimary": { "type": "boolean" },
+        "uploadStatus": { "type": "string", "enum": ["PENDING", "UPLOADING", "UPLOADED", "FAILED", "WAITING_SYNC"] },
+        "uploadError": { "type": "string" },
+        "retryCount": { "type": "integer" },
         "caption": { "type": "string" },
         "uploadedByUid": { "type": "string" },
         "uploadedByName": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["workshopId", "orderId", "thumbnailBase64", "mimeType", "fileSizeBytes", "docType", "isPrimary", "uploadedByUid", "uploadedByName", "createdAt"]
+      "required": ["workshopId", "orderId", "mimeType", "fileSizeBytes", "docType", "isPrimary", "uploadStatus", "uploadedByUid", "uploadedByName", "createdAt"]
     },
     "QcInspection": {
       "title": "QcInspection",
@@ -375,7 +407,7 @@
     },
     "SystemSettings": {
       "title": "SystemSettings",
-      "description": "Centralized workshop settings and atomic order sequence counter.",
+      "description": "Centralized workshop settings, atomic order sequence counter, and Owner Google Drive image backend endpoint.",
       "type": "object",
       "properties": {
         "workshopId": { "type": "string", "enum": ["reshoes_main"] },
@@ -385,6 +417,9 @@
         "biMonthlyCycleMonths": { "type": "integer" },
         "lastArchivePeriod": { "type": "string" },
         "nextArchiveSchedule": { "type": "string" },
+        "imageStorageProvider": { "type": "string", "enum": ["GOOGLE_DRIVE", "FIREBASE_STORAGE"] },
+        "driveWebAppUrl": { "type": "string" },
+        "driveRootFolderId": { "type": "string" },
         "updatedByUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

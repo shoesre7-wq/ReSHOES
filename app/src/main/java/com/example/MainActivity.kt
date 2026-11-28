@@ -490,12 +490,19 @@ private fun AuthenticatedReShoesWorkspace(
                     val failedWorkPhotoCount = remember(uiState.photos) {
                         uiState.photos.count { it.isFailedUpload }
                     }
+                    val waitingSyncOrderCount = remember(uiState.orderPhotos) {
+                        uiState.orderPhotos.count { it.isWaitingSync }
+                    }
+                    val waitingSyncWorkCount = remember(uiState.photos) {
+                        uiState.photos.count { it.isWaitingSync }
+                    }
                     CloudSyncStatusStrip(
                         userName = uiState.currentUserName,
                         roleLabel = uiState.activeViewRole.labelId,
                         syncState = uiState.cloudSyncState,
                         uploadState = uiState.imageUploadState,
                         totalFailedPhotos = failedOrderPhotoCount + failedWorkPhotoCount,
+                        totalWaitingSyncPhotos = waitingSyncOrderCount + waitingSyncWorkCount,
                         sessionExpired = uiState.sessionExpired,
                         onRetryAllUploads = { viewModel.retryAllFailedUploads() },
                         onReauthenticate = performSignOut
@@ -776,6 +783,12 @@ private fun AuthenticatedReShoesWorkspace(
                                 onUpdateSettings = { shopName, maxTasks, cycleMonths ->
                                     viewModel.updateSettings(shopName, maxTasks, cycleMonths)
                                 },
+                                onUpdateDriveStorageConfig = { provider, webAppUrl, rootFolderId ->
+                                    viewModel.updateDriveStorageConfig(provider, webAppUrl, rootFolderId)
+                                },
+                                onTestDriveConnection = { webAppUrl, onResult ->
+                                    viewModel.testDriveConnection(webAppUrl, onResult)
+                                },
                                 onInviteAccount = { email, displayName, role, slotCode, linkedTechId, onDone ->
                                     viewModel.inviteWorkshopAccount(email, displayName, role, slotCode, linkedTechId, onDone)
                                 },
@@ -866,6 +879,7 @@ private fun CloudSyncStatusStrip(
     syncState: CloudSyncState,
     uploadState: ImageUploadQueueState,
     totalFailedPhotos: Int,
+    totalWaitingSyncPhotos: Int,
     sessionExpired: Boolean,
     onRetryAllUploads: () -> Unit,
     onReauthenticate: () -> Unit
@@ -978,6 +992,35 @@ private fun CloudSyncStatusStrip(
                                     text = "$totalFailedPhotos Gagal • Coba Lagi",
                                     style = MaterialTheme.typography.labelSmall.tabular(),
                                     color = AppColors.Error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else if (totalWaitingSyncPhotos > 0) {
+                        Surface(
+                            color = AppColors.WarningContainer,
+                            shape = RoundedCornerShape(AppRadius.Pill),
+                            border = BorderStroke(1.dp, AppColors.Warning.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(AppRadius.Pill))
+                                .clickable(onClick = onRetryAllUploads)
+                                .testTag("waiting_sync_uploads_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudUpload,
+                                    contentDescription = "Foto menunggu sinkronisasi",
+                                    tint = AppColors.Warning,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "$totalWaitingSyncPhotos Menunggu Sync",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = AppColors.Warning,
                                     fontWeight = FontWeight.Bold
                                 )
                             }

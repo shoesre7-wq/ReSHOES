@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockReset
@@ -62,7 +63,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppRole
 import com.example.data.ArchiveBatch
 import com.example.data.ArchiveStatus
+import com.example.data.ImageStorageProvider
 import com.example.data.PinAccount
+import com.example.data.remote.DrivePingResult
+import com.example.data.remote.GoogleDrivePathPolicy
 import com.example.data.ReportType
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.DestructiveButton
@@ -501,6 +505,8 @@ fun ArchiveScreen(
 fun AuditAndProfileScreen(
     uiState: ReShoesUiState,
     onUpdateSettings: (String, Long, Long) -> Unit,
+    onUpdateDriveStorageConfig: (ImageStorageProvider, String?, String?) -> Unit = { _, _, _ -> },
+    onTestDriveConnection: (String, (DrivePingResult) -> Unit) -> Unit = { _, _ -> },
     onInviteAccount: (
         email: String,
         displayName: String,
@@ -530,6 +536,17 @@ fun AuditAndProfileScreen(
     var cycleMonths by remember(settings?.biMonthlyCycleMonths) {
         mutableStateOf((settings?.biMonthlyCycleMonths ?: 2L).toString())
     }
+    var selectedStorageProvider by remember(settings?.imageStorageProvider) {
+        mutableStateOf(settings?.storageProviderEnum ?: ImageStorageProvider.GOOGLE_DRIVE)
+    }
+    var driveWebAppUrl by remember(settings?.driveWebAppUrl) {
+        mutableStateOf(settings?.driveWebAppUrl.orEmpty())
+    }
+    var driveRootFolderId by remember(settings?.driveRootFolderId) {
+        mutableStateOf(settings?.driveRootFolderId.orEmpty())
+    }
+    var isTestingDrive by remember { mutableStateOf(false) }
+    var driveTestResult by remember { mutableStateOf<DrivePingResult?>(null) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var memberToDelete by remember { mutableStateOf<com.example.data.remote.WorkshopMember?>(null) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
@@ -841,6 +858,155 @@ fun AuditAndProfileScreen(
                                     .fillMaxWidth()
                                     .testTag("save_settings_button")
                             )
+                        }
+                    }
+                }
+
+                // Centralized Google Drive Owner Photo Storage Card (Owner only)
+                item {
+                    val trimmedUrl = driveWebAppUrl.trim()
+                    val isUrlFormatValid = trimmedUrl.isEmpty() || GoogleDrivePathPolicy.isValidAppsScriptWebAppUrl(trimmedUrl)
+                    ReShoesCard(
+                        containerColor = AppColors.SurfacePrimary,
+                        borderColor = AppColors.BorderDefault,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudUpload,
+                                    contentDescription = null,
+                                    tint = AppColors.PrimaryHover,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Penyimpanan Foto Terpusat (Google Drive Owner)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AppColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Semua 6 akun menyimpan foto ke 1 folder privat RESHOES_DATABASE_OWNER milik Owner via Apps Script terautentikasi.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    ImageStorageProvider.GOOGLE_DRIVE,
+                                    ImageStorageProvider.FIREBASE_STORAGE
+                                ).forEach { provider ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selectedStorageProvider == provider,
+                                        onClick = { selectedStorageProvider = provider },
+                                        label = {
+                                            Text(
+                                                text = if (provider == ImageStorageProvider.GOOGLE_DRIVE) "Google Drive Owner" else "Firebase Storage (Legacy)",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("storage_provider_${provider.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = driveWebAppUrl,
+                                onValueChange = {
+                                    driveWebAppUrl = it
+                                    driveTestResult = null
+                                },
+                                label = { Text("URL Google Apps Script Web App (/exec)") },
+                                placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                                singleLine = true,
+                                isError = !isUrlFormatValid,
+                                supportingText = {
+                                    Text(
+                                        text = if (!isUrlFormatValid) {
+                                            "Harus berformat https://script.google.com/macros/s/<ID>/exec"
+                                        } else {
+                                            "Endpoint publik non-rahasia. Token Owner & API key hanya ada di Apps Script."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = reShoesInputColors(),
+                                shape = RoundedCornerShape(AppRadius.Lg),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("drive_webapp_url_input")
+                            )
+
+                            if (driveRootFolderId.isNotBlank()) {
+                                Text(
+                                    text = "Root Folder ID: $driveRootFolderId (RESHOES_DATABASE_OWNER • Privat)",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = AppColors.Success
+                                )
+                            }
+
+                            driveTestResult?.let { res ->
+                                Surface(
+                                    color = if (res.ok) AppColors.SuccessContainer else AppColors.ErrorContainer,
+                                    shape = RoundedCornerShape(AppRadius.Md),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        (if (res.ok) AppColors.Success else AppColors.Error).copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = res.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (res.ok) AppColors.Success else AppColors.Error,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SecondaryButton(
+                                    text = if (isTestingDrive) "Menguji..." else "Uji Koneksi Drive",
+                                    enabled = !isTestingDrive && trimmedUrl.isNotEmpty() && isUrlFormatValid,
+                                    onClick = {
+                                        isTestingDrive = true
+                                        driveTestResult = null
+                                        onTestDriveConnection(trimmedUrl) { result ->
+                                            isTestingDrive = false
+                                            driveTestResult = result
+                                            if (result.ok && !result.rootFolderId.isNullOrBlank()) {
+                                                driveRootFolderId = result.rootFolderId
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("test_drive_connection_button")
+                                )
+                                PrimaryButton(
+                                    text = "Simpan Konfigurasi",
+                                    enabled = isUrlFormatValid && (selectedStorageProvider != ImageStorageProvider.GOOGLE_DRIVE || trimmedUrl.isNotEmpty()),
+                                    onClick = {
+                                        onUpdateDriveStorageConfig(
+                                            selectedStorageProvider,
+                                            trimmedUrl.ifBlank { null },
+                                            driveRootFolderId.trim().ifBlank { null }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("save_drive_config_button")
+                                )
+                            }
                         }
                     }
                 }

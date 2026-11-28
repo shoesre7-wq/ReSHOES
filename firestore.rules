@@ -259,10 +259,17 @@ service cloud.firestore {
     function isValidWorkPhoto(data) {
       return isWorkshop(data) &&
              data.assignmentId is string && isValidId(data.assignmentId) &&
+             isOptStr(data, 'transactionId', 128) &&
              isOptStr(data, 'shoeId', 128) &&
              isOptStr(data, 'shoeCode', 50) &&
              data.photoType in ['BEFORE', 'PROCESS', 'AFTER', 'QC_EVIDENCE', 'SHOE_INITIAL', 'PAYROLL_RECEIPT'] &&
              (!('imageBase64' in data) || data.imageBase64 == '') &&
+             (!('storageProvider' in data) || data.storageProvider == null || data.storageProvider in ['GOOGLE_DRIVE', 'FIREBASE_STORAGE', 'LEGACY_BASE64']) &&
+             isOptStr(data, 'driveFileId', 200) &&
+             isOptStr(data, 'driveThumbFileId', 200) &&
+             isOptStr(data, 'driveFolderId', 200) &&
+             isOptStr(data, 'driveFileName', 200) &&
+             (!('driveCategory' in data) || data.driveCategory == null || data.driveCategory in ['01_FOTO_AWAL', '02_FOTO_KERUSAKAN', '03_FOTO_PROSES', '04_FOTO_HASIL', '03_BUKTI_TRANSAKSI']) &&
              isOptStr(data, 'storagePath', 400) &&
              isOptStr(data, 'downloadUrl', 1000) &&
              isOptStr(data, 'thumbnailPath', 400) &&
@@ -270,8 +277,9 @@ service cloud.firestore {
              isOptStr(data, 'localFilePath', 300) &&
              (!('mimeType' in data) || (data.mimeType is string && data.mimeType in ['image/jpeg', 'image/jpg', 'image/webp', 'image/png'])) &&
              (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2097152)) &&
-             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED'] &&
+             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED', 'WAITING_SYNC'] &&
              isOptStr(data, 'uploadError', 400) &&
+             (!('retryCount' in data) || data.retryCount == null || (data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 1000)) &&
              isOptStr(data, 'caption', 200) &&
              data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
              data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 80 &&
@@ -285,15 +293,22 @@ service cloud.firestore {
              isOptStr(data, 'shoeId', 128) &&
              isOptStr(data, 'filePath', 300) &&
              (!('thumbnailBase64' in data) || data.thumbnailBase64 == '') &&
+             (!('storageProvider' in data) || data.storageProvider == null || data.storageProvider in ['GOOGLE_DRIVE', 'FIREBASE_STORAGE', 'LEGACY_BASE64']) &&
+             isOptStr(data, 'driveFileId', 200) &&
+             isOptStr(data, 'driveThumbFileId', 200) &&
+             isOptStr(data, 'driveFolderId', 200) &&
+             isOptStr(data, 'driveFileName', 200) &&
+             (!('driveCategory' in data) || data.driveCategory == null || data.driveCategory in ['01_FOTO_AWAL', '02_FOTO_KERUSAKAN', '03_FOTO_PROSES', '04_FOTO_HASIL', '03_BUKTI_TRANSAKSI']) &&
              isOptStr(data, 'storagePath', 400) &&
              isOptStr(data, 'downloadUrl', 1000) &&
              isOptStr(data, 'thumbnailPath', 400) &&
              isOptStr(data, 'thumbnailUrl', 1000) &&
-             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED'] &&
+             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED', 'WAITING_SYNC'] &&
              isOptStr(data, 'uploadError', 400) &&
+             (!('retryCount' in data) || data.retryCount == null || (data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 1000)) &&
              data.mimeType is string && data.mimeType in ['image/jpeg', 'image/jpg', 'image/webp', 'image/png'] &&
              data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2097152 &&
-             data.docType in ['INITIAL_CONDITION', 'PROCESS', 'FINAL_RESULT'] &&
+             data.docType in ['INITIAL_CONDITION', 'DAMAGE_DETAIL', 'PROCESS', 'FINAL_RESULT'] &&
              data.isPrimary is bool &&
              isOptStr(data, 'caption', 200) &&
              data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
@@ -303,15 +318,20 @@ service cloud.firestore {
     }
 
     function canFinalizePhotoUpload(changed) {
-      return changed.hasOnly(['storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'uploadStatus', 'uploadError', 'updatedAt']) &&
+      return changed.hasOnly([
+               'storageProvider', 'driveFileId', 'driveThumbFileId', 'driveFolderId', 'driveFileName', 'driveCategory',
+               'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl',
+               'uploadStatus', 'uploadError', 'retryCount', 'updatedAt'
+             ]) &&
              ('uploadStatus' in existing()) &&
-             existing().uploadStatus in ['PENDING', 'UPLOADING', 'FAILED'] &&
+             existing().uploadStatus in ['PENDING', 'UPLOADING', 'FAILED', 'WAITING_SYNC'] &&
              incoming().workshopId == existing().workshopId &&
              incoming().uploadedByUid == existing().uploadedByUid &&
              incoming().createdAt == existing().createdAt &&
              (incoming().uploadStatus != 'UPLOADED' ||
-               (incoming().storagePath is string && incoming().storagePath.size() >= 5 &&
-                incoming().downloadUrl is string && incoming().downloadUrl.size() >= 10));
+               (('driveFileId' in incoming()) && incoming().driveFileId is string && incoming().driveFileId.size() >= 5) ||
+               (('storagePath' in incoming()) && incoming().storagePath is string && incoming().storagePath.size() >= 5 &&
+                ('downloadUrl' in incoming()) && incoming().downloadUrl is string && incoming().downloadUrl.size() >= 10));
     }
 
     function isValidQcInspection(data) {
@@ -426,6 +446,15 @@ service cloud.firestore {
              isValidTs(data.createdAt);
     }
 
+    function isValidAppsScriptUrl(data) {
+      return !('driveWebAppUrl' in data) ||
+             data.driveWebAppUrl == null ||
+             data.driveWebAppUrl == '' ||
+             (data.driveWebAppUrl is string &&
+              data.driveWebAppUrl.size() <= 400 &&
+              data.driveWebAppUrl.matches('^https://script\\.google\\.com/macros/s/[a-zA-Z0-9_\\-]+/exec$'));
+    }
+
     function isValidSystemSettings(data) {
       return isWorkshop(data) &&
              data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80 &&
@@ -434,6 +463,9 @@ service cloud.firestore {
              data.biMonthlyCycleMonths is int && data.biMonthlyCycleMonths >= 1 && data.biMonthlyCycleMonths <= 12 &&
              isOptStr(data, 'lastArchivePeriod', 40) &&
              isOptStr(data, 'nextArchiveSchedule', 60) &&
+             (!('imageStorageProvider' in data) || data.imageStorageProvider == null || data.imageStorageProvider in ['GOOGLE_DRIVE', 'FIREBASE_STORAGE']) &&
+             isValidAppsScriptUrl(data) &&
+             isOptStr(data, 'driveRootFolderId', 200) &&
              isOptStr(data, 'updatedByUid', 128) &&
              isValidTs(data.createdAt) &&
              isValidTs(data.updatedAt);
@@ -809,19 +841,31 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function canUpdateWorkPhoto(photoId) {
+      let role = callerRole();
+      return role in ['OWNER', 'ADMIN', 'TECHNICIAN'] &&
+             isValidId(photoId) &&
+             (existing().uploadedByUid == request.auth.uid || role in ['OWNER', 'ADMIN']) &&
+             incoming().assignmentId == existing().assignmentId &&
+             canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys()) &&
+             isValidWorkPhoto(incoming());
+    }
+
     match /work_photos/{photoId} {
       allow get: if isActiveMember() && isValidId(photoId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(photoId) &&
                        incoming().uploadedByUid == request.auth.uid &&
                        incoming().keys().hasAll(['workshopId', 'assignmentId', 'photoType', 'uploadStatus', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'photoType', 'imageBase64', 'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'localFilePath', 'mimeType', 'fileSizeBytes', 'uploadStatus', 'uploadError', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'workshopId', 'assignmentId', 'transactionId', 'shoeId', 'shoeCode', 'photoType', 'imageBase64',
+                         'storageProvider', 'driveFileId', 'driveThumbFileId', 'driveFolderId', 'driveFileName', 'driveCategory',
+                         'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'localFilePath',
+                         'mimeType', 'fileSizeBytes', 'uploadStatus', 'uploadError', 'retryCount',
+                         'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+                       ]) &&
                        isValidWorkPhoto(incoming());
-      allow update: if isActiveMember() && isValidId(photoId) &&
-                       (existing().uploadedByUid == request.auth.uid || isManager()) &&
-                       isValidWorkPhoto(incoming()) &&
-                       incoming().assignmentId == existing().assignmentId &&
-                       canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys());
+      allow update: if isSignedIn() && canUpdateWorkPhoto(photoId);
       allow delete: if false;
     }
 
@@ -831,12 +875,19 @@ service cloud.firestore {
       allow create: if isManager() && isValidId(photoId) &&
                        incoming().uploadedByUid == request.auth.uid &&
                        incoming().keys().hasAll(['workshopId', 'orderId', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadStatus', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['workshopId', 'orderId', 'shoeId', 'filePath', 'thumbnailBase64', 'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadStatus', 'uploadError', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'workshopId', 'orderId', 'shoeId', 'filePath', 'thumbnailBase64',
+                         'storageProvider', 'driveFileId', 'driveThumbFileId', 'driveFolderId', 'driveFileName', 'driveCategory',
+                         'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl',
+                         'mimeType', 'fileSizeBytes', 'docType', 'isPrimary',
+                         'uploadStatus', 'uploadError', 'retryCount',
+                         'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+                       ]) &&
                        isValidOrderPhoto(incoming());
       allow update: if isManager() && isValidId(photoId) &&
-                       isValidOrderPhoto(incoming()) &&
                        incoming().orderId == existing().orderId &&
-                       canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys());
+                       canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys()) &&
+                       isValidOrderPhoto(incoming());
       allow delete: if false;
     }
 
@@ -978,18 +1029,25 @@ service cloud.firestore {
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isValidId(settingId) &&
                        incoming().keys().hasAll(['workshopId', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['workshopId', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'lastArchivePeriod', 'nextArchiveSchedule', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'workshopId', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths',
+                         'lastArchivePeriod', 'nextArchiveSchedule',
+                         'imageStorageProvider', 'driveWebAppUrl', 'driveRootFolderId',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
                        isValidSystemSettings(incoming()) && (
                          isOwner() ||
-                         (isAdmin() && settingId == 'settings_default' && incoming().orderSequence <= 1)
+                         (isAdmin() && settingId == 'settings_default' && incoming().orderSequence <= 1 && !('driveWebAppUrl' in incoming()) && !('imageStorageProvider' in incoming()))
                        );
       allow update: if isValidId(settingId) && isValidSystemSettings(incoming()) &&
                        incoming().workshopId == existing().workshopId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Owner: full workshop configuration
+                         // Owner: full workshop & centralized Drive storage configuration
                          (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
                            'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths',
-                           'lastArchivePeriod', 'nextArchiveSchedule', 'updatedByUid', 'updatedAt'
+                           'lastArchivePeriod', 'nextArchiveSchedule',
+                           'imageStorageProvider', 'driveWebAppUrl', 'driveRootFolderId',
+                           'updatedByUid', 'updatedAt'
                          ])) ||
                          // Admin: ONLY atomic orderSequence increment during POS order creation
                          (isAdmin() &&

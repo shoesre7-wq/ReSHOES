@@ -114,6 +114,9 @@ object FirestoreDocumentMappers {
         biMonthlyCycleMonths = doc.lng("biMonthlyCycleMonths", 2L),
         lastArchivePeriod = doc.optStr("lastArchivePeriod"),
         nextArchiveSchedule = doc.optStr("nextArchiveSchedule"),
+        imageStorageProvider = doc.str("imageStorageProvider", "GOOGLE_DRIVE"),
+        driveWebAppUrl = doc.optStr("driveWebAppUrl"),
+        driveRootFolderId = doc.optStr("driveRootFolderId"),
         createdAt = doc.tsMillis("createdAt"),
         updatedAt = doc.tsMillis("updatedAt")
     )
@@ -239,6 +242,7 @@ object FirestoreDocumentMappers {
     fun toWorkPhoto(doc: DocumentSnapshot): WorkPhotoEntity = WorkPhotoEntity(
         id = doc.id,
         assignmentId = doc.str("assignmentId"),
+        transactionId = doc.optStr("transactionId"),
         shoeId = doc.optStr("shoeId"),
         shoeCode = doc.optStr("shoeCode"),
         photoType = doc.str("photoType", "BEFORE"),
@@ -247,6 +251,12 @@ object FirestoreDocumentMappers {
         uploadedById = doc.str("uploadedByUid"),
         uploadedByName = doc.str("uploadedByName"),
         createdAt = doc.tsMillis("createdAt"),
+        storageProvider = doc.optStr("storageProvider"),
+        driveFileId = doc.optStr("driveFileId"),
+        driveThumbFileId = doc.optStr("driveThumbFileId"),
+        driveFolderId = doc.optStr("driveFolderId"),
+        driveFileName = doc.optStr("driveFileName"),
+        driveCategory = doc.optStr("driveCategory"),
         storagePath = doc.optStr("storagePath"),
         downloadUrl = doc.optStr("downloadUrl"),
         thumbnailPath = doc.optStr("thumbnailPath"),
@@ -255,7 +265,8 @@ object FirestoreDocumentMappers {
         mimeType = doc.str("mimeType", "image/jpeg"),
         fileSizeBytes = doc.lng("fileSizeBytes", 0L),
         uploadStatus = doc.str("uploadStatus", "UPLOADED"),
-        uploadError = doc.optStr("uploadError")
+        uploadError = doc.optStr("uploadError"),
+        retryCount = doc.intVal("retryCount", 0)
     )
 
     fun toOrderPhoto(doc: DocumentSnapshot): OrderPhotoEntity = OrderPhotoEntity(
@@ -272,12 +283,19 @@ object FirestoreDocumentMappers {
         uploadedById = doc.str("uploadedByUid"),
         uploadedByName = doc.str("uploadedByName"),
         createdAt = doc.tsMillis("createdAt"),
+        storageProvider = doc.optStr("storageProvider"),
+        driveFileId = doc.optStr("driveFileId"),
+        driveThumbFileId = doc.optStr("driveThumbFileId"),
+        driveFolderId = doc.optStr("driveFolderId"),
+        driveFileName = doc.optStr("driveFileName"),
+        driveCategory = doc.optStr("driveCategory"),
         storagePath = doc.optStr("storagePath"),
         downloadUrl = doc.optStr("downloadUrl"),
         thumbnailPath = doc.optStr("thumbnailPath"),
         thumbnailUrl = doc.optStr("thumbnailUrl"),
         uploadStatus = doc.str("uploadStatus", "UPLOADED"),
-        uploadError = doc.optStr("uploadError")
+        uploadError = doc.optStr("uploadError"),
+        retryCount = doc.intVal("retryCount", 0)
     )
 
     fun toQcInspection(doc: DocumentSnapshot): QcInspectionEntity = QcInspectionEntity(

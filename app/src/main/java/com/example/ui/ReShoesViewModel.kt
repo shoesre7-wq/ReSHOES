@@ -11,6 +11,7 @@ import com.example.data.DryRunResetSummary
 import com.example.data.FinancialAdjustment
 import com.example.data.FinancialPeriodFilter
 import com.example.data.FinancialPeriodSnapshot
+import com.example.data.ImageStorageProvider
 import com.example.data.NewShoeInput
 import com.example.data.OperatingExpense
 import com.example.data.OpexCategoryCode
@@ -51,6 +52,7 @@ import com.example.data.WorkPhoto
 import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.CreatedOrderResult
+import com.example.data.remote.DrivePingResult
 import com.example.data.remote.FirebaseImageStorageManager
 import com.example.data.remote.FirestoreCentralRepository
 import com.example.data.remote.FirestoreManagementWrites
@@ -358,19 +360,20 @@ class ReShoesViewModel(
 
     fun retryAllFailedUploads() {
         val state = _uiState.value
-        val failedOrders = state.orderPhotos.count { it.isFailedUpload }
-        val failedWork = state.photos.count { it.isFailedUpload }
+        val failedOrders = state.orderPhotos.count { it.isFailedUpload || it.isWaitingSync }
+        val failedWork = state.photos.count { it.isFailedUpload || it.isWaitingSync }
         if (failedOrders + failedWork == 0) {
             _snackbar.tryEmit("Semua foto sudah tersinkronisasi.")
             return
         }
-        _snackbar.tryEmit("Mencoba ulang upload ${failedOrders + failedWork} foto yang gagal...")
+        _snackbar.tryEmit("Mencoba ulang upload ${failedOrders + failedWork} foto yang tertunda/gagal...")
         imageStorageManager.retryAllFailed(state.orderPhotos, state.photos)
     }
 
     private fun observeConnectivity() {
         viewModelScope.launch {
             isOnlineFlow.collect { online ->
+                imageStorageManager.updateConnectivity(online)
                 _uiState.update { state ->
                     val nextStage = if (!online) SyncStage.OFFLINE_CACHE else {
                         if (state.cloudSyncState.stage == SyncStage.OFFLINE_CACHE) SyncStage.SYNCED
@@ -382,6 +385,10 @@ class ReShoesViewModel(
                             stage = nextStage
                         )
                     )
+                }
+                if (online) {
+                    val snap = _uiState.value
+                    imageStorageManager.resumeWaitingSyncOnReconnect(snap.orderPhotos, snap.photos)
                 }
             }
         }
@@ -400,6 +407,7 @@ class ReShoesViewModel(
                     }
                     is CloudMembershipState.Active -> {
                         val member = membership.member
+                        imageStorageManager.updateActiveActor(member.displayName, member.role)
                         _uiState.update {
                             it.copy(
                                 cloudMembership = membership,
@@ -512,6 +520,12 @@ class ReShoesViewModel(
 
     private fun startLocalRoomObservers() {
         observeFlow(repository.observeSystemSettings()) { settings ->
+            if (settings != null) {
+                imageStorageManager.updateStorageConfiguration(
+                    provider = settings.storageProviderEnum,
+                    driveWebAppUrl = settings.driveWebAppUrl
+                )
+            }
             _uiState.update { it.copy(settings = settings) }
         }
         observeFlow(repository.observeTechnicians()) { list ->
@@ -788,7 +802,7 @@ class ReShoesViewModel(
                     imageStorageManager.enqueueOrderPhotos(tasks)
                 }
                 onSuccess()
-                "Metadata ${tasks.size} foto tersimpan. Mengunggah ke Firebase Storage..."
+                "Metadata ${tasks.size} foto tersimpan. Mengunggah ke penyimpanan foto terpusat..."
             }
         ) {
             opsWrites.addPhotosToOrder(
@@ -1085,6 +1099,36 @@ class ReShoesViewModel(
             successMsg = { "Pengaturan workshop tersinkron ke semua perangkat" }
         ) {
             mgmtWrites.updateSystemSettings(actor, shopName, maxActiveTasks, cycleMonths)
+        }
+    }
+
+    fun updateDriveStorageConfig(
+        provider: ImageStorageProvider,
+        driveWebAppUrl: String?,
+        driveRootFolderId: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        launchCloudAction(
+            mutationKey = "save_drive_storage_config",
+            successMsg = {
+                imageStorageManager.updateStorageConfiguration(provider, driveWebAppUrl)
+                onSuccess()
+                "Konfigurasi ${provider.labelId} tersimpan & tersinkron ke 6 akun workshop"
+            }
+        ) {
+            mgmtWrites.updateDriveStorageSettings(actor, provider, driveWebAppUrl, driveRootFolderId)
+        }
+    }
+
+    fun testDriveConnection(
+        webAppUrl: String,
+        onResult: (DrivePingResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = imageStorageManager.testDriveConnection(webAppUrl)
+            onResult(result)
+            _snackbar.tryEmit(result.message)
         }
     }
 

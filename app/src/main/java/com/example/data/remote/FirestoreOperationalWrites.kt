@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.data.AppRole
 import com.example.data.AssignmentStatus
 import com.example.data.DefaultMasterData
+import com.example.data.DrivePhotoCategory
+import com.example.data.DriveRootSection
 import com.example.data.NewShoeInput
 import com.example.data.Order
 import com.example.data.OrderPaymentStatus
@@ -141,6 +143,15 @@ class FirestoreOperationalWrites(
                 )
                 if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
 
+                val resolvedShoeIdx = (pending.targetShoeIndex ?: 0).coerceIn(0, shoeIds.lastIndex)
+                val targetShoeId = shoeIds[resolvedShoeIdx]
+                val hasExplicitPrimaryForShoe = explicitPrimaryByShoeIdx[resolvedShoeIdx] == true
+                val isFirstForShoe = firstPhotoIdxByShoeIdx.put(resolvedShoeIdx, true) == null
+                val isPrimaryForShoe = if (hasExplicitPrimaryForShoe) pending.isPrimary else isFirstForShoe
+                val cleanCaption = pending.caption.trim().take(200).ifBlank { "Sepatu #${resolvedShoeIdx + 1} - Kondisi Awal" }
+                val driveCategory = DrivePhotoCategory.fromOrderDocType(pending.docType, cleanCaption)
+                val driveFileName = GoogleDrivePathPolicy.deterministicFileName(photoId, pending.mimeType)
+
                 val storagePath = OrderPhotoStorage.orderPhotoStoragePath(
                     WorkshopCloudConstants.WORKSHOP_ID,
                     orderId,
@@ -161,15 +172,13 @@ class FirestoreOperationalWrites(
                         storagePath = storagePath,
                         thumbnailPath = thumbnailPath,
                         mimeType = pending.mimeType,
-                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L)
+                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L),
+                        driveCategory = driveCategory,
+                        rootSection = DriveRootSection.TRANSAKSI,
+                        caption = cleanCaption
                     )
                 )
 
-                val resolvedShoeIdx = (pending.targetShoeIndex ?: 0).coerceIn(0, shoeIds.lastIndex)
-                val targetShoeId = shoeIds[resolvedShoeIdx]
-                val hasExplicitPrimaryForShoe = explicitPrimaryByShoeIdx[resolvedShoeIdx] == true
-                val isFirstForShoe = firstPhotoIdxByShoeIdx.put(resolvedShoeIdx, true) == null
-                val isPrimaryForShoe = if (hasExplicitPrimaryForShoe) pending.isPrimary else isFirstForShoe
                 Pair(
                     photoId,
                     compactMap(
@@ -178,14 +187,17 @@ class FirestoreOperationalWrites(
                         "shoeId" to targetShoeId,
                         "filePath" to savedPath.take(300),
                         "thumbnailBase64" to "",
+                        "driveFileName" to driveFileName,
+                        "driveCategory" to driveCategory.folderName,
                         "storagePath" to storagePath,
                         "thumbnailPath" to thumbnailPath,
-                        "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
+                        "uploadStatus" to PhotoUploadStatus.PENDING.name,
+                        "retryCount" to 0L,
                         "mimeType" to pending.mimeType.take(50),
                         "fileSizeBytes" to pending.fileSizeBytes.coerceAtLeast(0L),
-                        "docType" to OrderPhotoDocType.INITIAL_CONDITION.name,
+                        "docType" to pending.docType.name,
                         "isPrimary" to isPrimaryForShoe,
-                        "caption" to pending.caption.trim().take(200).ifBlank { "Sepatu #${resolvedShoeIdx + 1} - Kondisi Awal" },
+                        "caption" to cleanCaption,
                         "uploadedByUid" to uid,
                         "uploadedByName" to actor.displayName.take(80),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -569,6 +581,10 @@ class FirestoreOperationalWrites(
                 )
                 if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
 
+                val cleanCaption = pending.caption.trim().take(200).ifBlank { "Dokumentasi Order $orderNumber" }
+                val driveCategory = DrivePhotoCategory.fromOrderDocType(pending.docType, cleanCaption)
+                val driveFileName = GoogleDrivePathPolicy.deterministicFileName(photoId, pending.mimeType)
+
                 val storagePath = OrderPhotoStorage.orderPhotoStoragePath(
                     WorkshopCloudConstants.WORKSHOP_ID,
                     orderId,
@@ -589,7 +605,10 @@ class FirestoreOperationalWrites(
                         storagePath = storagePath,
                         thumbnailPath = thumbnailPath,
                         mimeType = pending.mimeType,
-                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L)
+                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L),
+                        driveCategory = driveCategory,
+                        rootSection = DriveRootSection.TRANSAKSI,
+                        caption = cleanCaption
                     )
                 )
                 batch.set(
@@ -600,14 +619,17 @@ class FirestoreOperationalWrites(
                         "shoeId" to shoeId,
                         "filePath" to path.take(300),
                         "thumbnailBase64" to "",
+                        "driveFileName" to driveFileName,
+                        "driveCategory" to driveCategory.folderName,
                         "storagePath" to storagePath,
                         "thumbnailPath" to thumbnailPath,
-                        "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
+                        "uploadStatus" to PhotoUploadStatus.PENDING.name,
+                        "retryCount" to 0L,
                         "mimeType" to pending.mimeType.take(50),
                         "fileSizeBytes" to pending.fileSizeBytes.coerceAtLeast(0L),
-                        "docType" to OrderPhotoDocType.INITIAL_CONDITION.name,
+                        "docType" to pending.docType.name,
                         "isPrimary" to (!existingHasPrimary && (pending.isPrimary || idx == 0)),
-                        "caption" to pending.caption.trim().take(200).ifBlank { "Dokumentasi Order $orderNumber" },
+                        "caption" to cleanCaption,
                         "uploadedByUid" to uid,
                         "uploadedByName" to actor.displayName.take(80),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -848,6 +870,16 @@ class FirestoreOperationalWrites(
             )
             if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
 
+            val driveCategory = DrivePhotoCategory.fromWorkPhotoType(photoType)
+            val rootSection = if (photoType == PhotoType.PAYROLL_RECEIPT) {
+                DriveRootSection.BUKTI_TRANSAKSI
+            } else {
+                DriveRootSection.TRANSAKSI
+            }
+            val transactionId = assignment.orderId.ifBlank { assignment.id }
+            val driveFileName = GoogleDrivePathPolicy.deterministicFileName(photoId, preparedPhoto.mimeType)
+            val cleanCaption = caption.trim().take(200).ifBlank { null }
+
             val storagePath = OrderPhotoStorage.workPhotoStoragePath(
                 WorkshopCloudConstants.WORKSHOP_ID,
                 assignment.id,
@@ -866,17 +898,21 @@ class FirestoreOperationalWrites(
                 compactMap(
                     "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
                     "assignmentId" to assignment.id,
+                    "transactionId" to transactionId,
                     "shoeId" to assignment.shoeId,
                     "shoeCode" to assignment.shoeCode,
                     "photoType" to photoType.name,
                     "imageBase64" to "",
+                    "driveFileName" to driveFileName,
+                    "driveCategory" to driveCategory.folderName,
                     "storagePath" to storagePath,
                     "thumbnailPath" to thumbnailPath,
                     "localFilePath" to localFilePath.take(300),
                     "mimeType" to preparedPhoto.mimeType.take(50),
                     "fileSizeBytes" to preparedPhoto.fileSizeBytes,
-                    "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
-                    "caption" to caption.trim().take(200).ifBlank { null },
+                    "uploadStatus" to PhotoUploadStatus.PENDING.name,
+                    "retryCount" to 0L,
+                    "caption" to cleanCaption,
                     "uploadedByUid" to uid,
                     "uploadedByName" to actor.displayName.take(80),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -896,12 +932,16 @@ class FirestoreOperationalWrites(
                 WorkPhotoUploadTask(
                     photoId = photoId,
                     assignmentId = assignment.id,
+                    transactionId = transactionId,
                     localFilePath = localFilePath,
                     localThumbPath = localThumbPath,
                     storagePath = storagePath,
                     thumbnailPath = thumbnailPath,
                     mimeType = preparedPhoto.mimeType,
-                    fileSizeBytes = preparedPhoto.fileSizeBytes
+                    fileSizeBytes = preparedPhoto.fileSizeBytes,
+                    driveCategory = driveCategory,
+                    rootSection = rootSection,
+                    caption = cleanCaption
                 )
             )
         } catch (e: CancellationException) {

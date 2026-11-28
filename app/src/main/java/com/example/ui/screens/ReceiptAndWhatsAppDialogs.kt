@@ -50,7 +50,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DefaultPosTemplates
+import com.example.data.DrivePhotoCategory
 import com.example.data.Order
 import com.example.data.OrderPhoto
 import com.example.data.OrderPhotoDocType
@@ -83,6 +86,8 @@ import com.example.data.Shoe
 import com.example.data.WhatsAppDeliveryStatus
 import com.example.data.WhatsAppTemplateKey
 import com.example.data.WorkAssignment
+import com.example.data.remote.GoogleDriveImageLoader
+import com.example.data.remote.GoogleDrivePathPolicy
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
@@ -102,8 +107,9 @@ import java.io.File
 
 /**
  * Reusable lazy-loading thumbnail component for POS Order shoe photos.
- * Prioritizes Firebase Storage thumbnail URL -> local staged file -> full download URL -> legacy Base64 fallback.
- * Displays live async upload progress and a retry overlay if upload failed.
+ * Priority: local staged file -> private Google Drive thumbnail (via authenticated proxy + LRU/disk cache)
+ * -> legacy HTTPS Firebase Storage URL -> legacy Base64 fallback.
+ * Displays live async upload progress, waiting-sync indicator, and a retry overlay if upload failed.
  */
 @Composable
 fun OrderPhotoThumbnailBox(
@@ -114,22 +120,48 @@ fun OrderPhotoThumbnailBox(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val remoteOrFileModel: Any? = remember(photo?.id, photo?.thumbnailUrl, photo?.filePath, photo?.downloadUrl) {
+    val localFile: File? = remember(photo?.id, photo?.filePath) {
+        photo?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
+            File(path).takeIf { it.exists() && it.length() > 0L }
+        }
+    }
+    val driveThumbFileId: String? = remember(photo?.id, photo?.driveThumbFileId, photo?.driveFileId, photo?.thumbnailUrl, photo?.downloadUrl) {
+        photo?.driveThumbFileId?.takeIf { it.isNotBlank() }
+            ?: photo?.driveFileId?.takeIf { it.isNotBlank() }
+            ?: GoogleDrivePathPolicy.extractDriveFileId(photo?.thumbnailUrl)
+            ?: GoogleDrivePathPolicy.extractDriveFileId(photo?.downloadUrl)
+    }
+    val driveEndpoint = GoogleDriveImageLoader.currentWebAppUrl()
+    var driveThumbBmp by remember(photo?.id, driveThumbFileId, driveEndpoint) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(photo?.id, driveThumbFileId, driveEndpoint, localFile) {
+        if (localFile == null && !driveThumbFileId.isNullOrBlank()) {
+            driveThumbBmp = GoogleDriveImageLoader.loadPrivateDriveBitmap(
+                context = context,
+                fileId = driveThumbFileId,
+                variant = "thumb"
+            )
+        }
+    }
+
+    val httpModel: Any? = remember(photo?.id, photo?.thumbnailUrl, photo?.downloadUrl, localFile, driveThumbFileId) {
         when {
-            photo == null -> null
-            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
-            photo.filePath.isNotBlank() && File(photo.filePath).exists() -> File(photo.filePath)
-            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
+            localFile != null -> localFile
+            !driveThumbFileId.isNullOrBlank() -> null
+            photo?.thumbnailUrl?.startsWith("http") == true -> photo.thumbnailUrl
+            photo?.downloadUrl?.startsWith("http") == true -> photo.downloadUrl
             else -> null
         }
     }
-    val legacyBmp = remember(photo?.id, photo?.thumbnailBase64, remoteOrFileModel) {
-        if (remoteOrFileModel != null) null
+    val legacyBmp = remember(photo?.id, photo?.thumbnailBase64, httpModel, driveThumbBmp) {
+        if (httpModel != null || driveThumbBmp != null) null
         else photo?.thumbnailBase64?.takeIf { it.isNotBlank() }?.let { Formatters.decodeBase64ToBitmap(it) }
     }
+    val hasVisual = httpModel != null || driveThumbBmp != null || legacyBmp != null
     val shape = RoundedCornerShape(AppRadius.Md)
     val borderColor = when {
         photo?.isFailedUpload == true -> AppColors.Error
+        photo?.isWaitingSync == true -> AppColors.Warning
         photo != null -> AppColors.BorderStrong
         else -> AppColors.BorderDefault
     }
@@ -141,7 +173,8 @@ fun OrderPhotoThumbnailBox(
             .border(1.dp, borderColor, shape)
             .then(
                 when {
-                    photo?.isFailedUpload == true && onRetryUpload != null -> Modifier.clickable(onClick = onRetryUpload)
+                    (photo?.isFailedUpload == true || photo?.isWaitingSync == true) && onRetryUpload != null ->
+                        Modifier.clickable(onClick = onRetryUpload)
                     onClick != null && photo != null -> Modifier.clickable(onClick = onClick)
                     else -> Modifier
                 }
@@ -149,12 +182,20 @@ fun OrderPhotoThumbnailBox(
         contentAlignment = Alignment.Center
     ) {
         when {
-            remoteOrFileModel != null -> {
+            httpModel != null -> {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(remoteOrFileModel)
+                        .data(httpModel)
                         .crossfade(true)
                         .build(),
+                    contentDescription = photo?.caption ?: "Foto sepatu order",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            driveThumbBmp != null -> {
+                Image(
+                    bitmap = driveThumbBmp!!.asImageBitmap(),
                     contentDescription = photo?.caption ?: "Foto sepatu order",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -182,7 +223,12 @@ fun OrderPhotoThumbnailBox(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (photo?.isUploading == true) "Mengunggah" else "Belum ada foto",
+                        text = when {
+                            photo?.isUploading == true -> "Mengunggah"
+                            photo?.isWaitingSync == true -> "Menunggu"
+                            !driveThumbFileId.isNullOrBlank() -> "Memuat..."
+                            else -> "Belum ada foto"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = AppColors.TextMuted,
                         fontSize = 9.sp,
@@ -245,7 +291,25 @@ fun OrderPhotoThumbnailBox(
                     maxLines = 1
                 )
             }
-        } else if (photo?.isPrimary == true && (remoteOrFileModel != null || legacyBmp != null)) {
+        } else if (photo?.isWaitingSync == true) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(AppColors.WarningContainer.copy(alpha = 0.92f))
+                    .padding(vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Menunggu Sync",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.Warning,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        } else if (photo?.isPrimary == true && hasVisual) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -275,17 +339,45 @@ fun OrderPhotoFullScreenDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    // Full-resolution photo is loaded ONLY when the user opens this full-screen dialog
-    val fullModel: Any? = remember(photo.id, photo.downloadUrl, photo.filePath, photo.thumbnailUrl) {
+    val localFile = remember(photo.id, photo.filePath) {
+        photo.filePath.takeIf { it.isNotBlank() }?.let { File(it).takeIf { f -> f.exists() && f.length() > 0L } }
+    }
+    val driveFullFileId = remember(photo.id, photo.driveFileId, photo.downloadUrl) {
+        photo.driveFileId?.takeIf { it.isNotBlank() }
+            ?: GoogleDrivePathPolicy.extractDriveFileId(photo.downloadUrl)
+    }
+    val driveEndpoint = GoogleDriveImageLoader.currentWebAppUrl()
+    var driveFullBmp by remember(photo.id, driveFullFileId, driveEndpoint) { mutableStateOf<Bitmap?>(null) }
+    var isLoadingDriveFull by remember(photo.id, driveFullFileId, driveEndpoint) {
+        mutableStateOf(localFile == null && !driveFullFileId.isNullOrBlank())
+    }
+
+    // Full-resolution private Drive photo is loaded ON DEMAND only when this dialog opens
+    LaunchedEffect(photo.id, driveFullFileId, driveEndpoint, localFile) {
+        if (localFile == null && !driveFullFileId.isNullOrBlank()) {
+            isLoadingDriveFull = true
+            driveFullBmp = GoogleDriveImageLoader.loadPrivateDriveBitmap(
+                context = context,
+                fileId = driveFullFileId,
+                variant = "full"
+            )
+            isLoadingDriveFull = false
+        } else {
+            isLoadingDriveFull = false
+        }
+    }
+
+    val httpOrLocalModel: Any? = remember(photo.id, photo.downloadUrl, photo.thumbnailUrl, localFile, driveFullFileId) {
         when {
-            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
-            photo.filePath.isNotBlank() && File(photo.filePath).exists() -> File(photo.filePath)
-            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
+            localFile != null -> localFile
+            !driveFullFileId.isNullOrBlank() -> null
+            photo.downloadUrl?.startsWith("http") == true -> photo.downloadUrl
+            photo.thumbnailUrl?.startsWith("http") == true -> photo.thumbnailUrl
             else -> null
         }
     }
-    val legacyBmp = remember(photo.id, photo.filePath, photo.thumbnailBase64, fullModel) {
-        if (fullModel != null) null
+    val legacyBmp = remember(photo.id, photo.filePath, photo.thumbnailBase64, httpOrLocalModel, driveFullBmp) {
+        if (httpOrLocalModel != null || driveFullBmp != null) null
         else OrderPhotoStorage.decodeFullPhotoBitmap(photo.filePath, photo.thumbnailBase64)
     }
     Dialog(
@@ -322,10 +414,10 @@ fun OrderPhotoFullScreenDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 when {
-                    fullModel != null -> {
+                    httpOrLocalModel != null -> {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
-                                .data(fullModel)
+                                .data(httpOrLocalModel)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = photo.caption ?: "Foto sepatu order",
@@ -336,6 +428,40 @@ fun OrderPhotoFullScreenDialog(
                                 .clip(RoundedCornerShape(AppRadius.Modal))
                                 .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
                         )
+                    }
+                    driveFullBmp != null -> {
+                        Image(
+                            bitmap = driveFullBmp!!.asImageBitmap(),
+                            contentDescription = photo.caption ?: "Foto sepatu order",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(AppRadius.Modal))
+                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                        )
+                    }
+                    isLoadingDriveFull -> {
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Card),
+                            border = BorderStroke(1.dp, AppColors.BorderDefault),
+                            modifier = Modifier.padding(AppSpacing.Lg)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(AppSpacing.Lg),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = AppColors.Primary, strokeWidth = 2.4.dp)
+                                Text(
+                                    text = "Memuat foto resolusi penuh dari Google Drive Owner...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
                     legacyBmp != null -> {
                         Image(
@@ -368,8 +494,11 @@ fun OrderPhotoFullScreenDialog(
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = if (photo.isUploading) "Foto sedang diunggah ke Firebase Storage..."
-                                    else "File foto belum tersedia di server maupun perangkat.",
+                                    text = when {
+                                        photo.isUploading -> "Foto sedang diunggah ke Google Drive Owner..."
+                                        photo.isWaitingSync -> "Foto menunggu koneksi internet untuk sinkronisasi."
+                                        else -> "File foto belum tersedia di server maupun perangkat."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppColors.TextSecondary,
                                     textAlign = TextAlign.Center
@@ -379,7 +508,8 @@ fun OrderPhotoFullScreenDialog(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                val docLabel = OrderPhotoDocType.safeFrom(photo.docType).labelId
+                val docLabel = photo.driveCategory?.let { DrivePhotoCategory.safeFromFolder(it).labelId }
+                    ?: OrderPhotoDocType.safeFrom(photo.docType).labelId
                 Text(
                     text = listOfNotNull(orderNumber, docLabel, if (photo.isPrimary) "Foto Utama" else null)
                         .joinToString(" • "),
@@ -397,24 +527,25 @@ fun OrderPhotoFullScreenDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 val kb = (photo.fileSizeBytes / 1024L).coerceAtLeast(1L)
-                val statusLabel = when {
-                    photo.isUploading -> "Mengunggah..."
-                    photo.isFailedUpload -> "Upload Gagal"
-                    else -> "Tersimpan di Cloud"
-                }
+                val statusLabel = photo.uploadStatusEnum.labelId
+                val storageBadge = if (photo.isGoogleDriveBacked) "Google Drive Owner" else "Cloud"
                 Text(
-                    text = "Diunggah ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • ${kb} KB • $statusLabel",
+                    text = "Diunggah ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • ${kb} KB • $statusLabel ($storageBadge)",
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = if (photo.isFailedUpload) AppColors.Error else AppColors.TextMuted,
+                    color = when {
+                        photo.isFailedUpload -> AppColors.Error
+                        photo.isWaitingSync -> AppColors.Warning
+                        else -> AppColors.TextMuted
+                    },
                     textAlign = TextAlign.Center
                 )
-                if (photo.isFailedUpload) {
+                if (photo.isFailedUpload || photo.isWaitingSync) {
                     if (!photo.uploadError.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = photo.uploadError,
                             style = MaterialTheme.typography.labelSmall,
-                            color = AppColors.Error,
+                            color = if (photo.isFailedUpload) AppColors.Error else AppColors.Warning,
                             textAlign = TextAlign.Center
                         )
                     }

@@ -105,9 +105,10 @@ fun friendlyStorageErrorMessage(
                 "Sesi login berakhir saat upload foto. Masuk ulang lalu tekan Coba Lagi."
             StorageException.ERROR_NOT_AUTHORIZED ->
                 "Izin Firebase Storage ditolak. Pastikan akun aktif & Storage Rules sudah dipublikasikan."
+            StorageException.ERROR_OBJECT_NOT_FOUND,
             StorageException.ERROR_BUCKET_NOT_FOUND,
             StorageException.ERROR_PROJECT_NOT_FOUND ->
-                "Firebase Storage belum diaktifkan di project ini. Aktifkan Storage di Firebase Console lalu tekan Coba Lagi."
+                "Bucket Firebase Storage belum aktif/tidak ditemukan (-13010). Gunakan Google Drive Owner di Pengaturan atau aktifkan Storage di Firebase Console."
             StorageException.ERROR_QUOTA_EXCEEDED ->
                 "Kuota penyimpanan Firebase Storage penuh. Periksa paket Firebase Anda."
             StorageException.ERROR_RETRY_LIMIT_EXCEEDED ->

@@ -35,12 +35,19 @@ data class OrderPhotoEntity(
     val uploadedById: String,
     val uploadedByName: String,
     val createdAt: Long,
+    val storageProvider: String? = null,
+    val driveFileId: String? = null,
+    val driveThumbFileId: String? = null,
+    val driveFolderId: String? = null,
+    val driveFileName: String? = null,
+    val driveCategory: String? = null,
     val storagePath: String? = null,
     val downloadUrl: String? = null,
     val thumbnailPath: String? = null,
     val thumbnailUrl: String? = null,
     val uploadStatus: String = "UPLOADED",
-    val uploadError: String? = null
+    val uploadError: String? = null,
+    val retryCount: Int = 0
 ) {
     fun toDomain(): OrderPhoto = OrderPhoto(
         id = id,
@@ -56,12 +63,19 @@ data class OrderPhotoEntity(
         uploadedById = uploadedById,
         uploadedByName = uploadedByName,
         createdAt = createdAt,
+        storageProvider = storageProvider,
+        driveFileId = driveFileId,
+        driveThumbFileId = driveThumbFileId,
+        driveFolderId = driveFolderId,
+        driveFileName = driveFileName,
+        driveCategory = driveCategory,
         storagePath = storagePath,
         downloadUrl = downloadUrl,
         thumbnailPath = thumbnailPath,
         thumbnailUrl = thumbnailUrl,
         uploadStatus = uploadStatus,
-        uploadError = uploadError
+        uploadError = uploadError,
+        retryCount = retryCount
     )
 }
 
@@ -287,18 +301,28 @@ interface PosOperationsDao {
     suspend fun getOrderPhotoById(id: String): OrderPhotoEntity?
 
     @Query(
-        "UPDATE order_photos SET storagePath = :storagePath, downloadUrl = :downloadUrl, " +
+        "UPDATE order_photos SET storageProvider = :storageProvider, driveFileId = :driveFileId, " +
+            "driveThumbFileId = :driveThumbFileId, driveFolderId = :driveFolderId, " +
+            "driveFileName = :driveFileName, driveCategory = :driveCategory, " +
+            "storagePath = :storagePath, downloadUrl = :downloadUrl, " +
             "thumbnailPath = :thumbnailPath, thumbnailUrl = :thumbnailUrl, " +
-            "uploadStatus = :uploadStatus, uploadError = :uploadError WHERE id = :id"
+            "uploadStatus = :uploadStatus, uploadError = :uploadError, retryCount = :retryCount WHERE id = :id"
     )
     suspend fun updateOrderPhotoUploadState(
         id: String,
+        storageProvider: String?,
+        driveFileId: String?,
+        driveThumbFileId: String?,
+        driveFolderId: String?,
+        driveFileName: String?,
+        driveCategory: String?,
         storagePath: String?,
         downloadUrl: String?,
         thumbnailPath: String?,
         thumbnailUrl: String?,
         uploadStatus: String,
-        uploadError: String?
+        uploadError: String?,
+        retryCount: Int
     )
 
     @Query("DELETE FROM order_photos WHERE id IN (:ids)")

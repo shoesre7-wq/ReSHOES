@@ -1,7 +1,61 @@
 package com.example.data
 
+enum class ImageStorageProvider(val labelId: String) {
+    GOOGLE_DRIVE("Google Drive Owner"),
+    FIREBASE_STORAGE("Firebase Storage (Legacy)");
+
+    companion object {
+        fun safeFrom(raw: String?): ImageStorageProvider =
+            entries.firstOrNull { it.name == raw } ?: GOOGLE_DRIVE
+    }
+}
+
+enum class DriveRootSection(val folderName: String) {
+    TRANSAKSI("01_TRANSAKSI"),
+    DOKUMENTASI_OPERASIONAL("02_DOKUMENTASI_OPERASIONAL"),
+    BUKTI_TRANSAKSI("03_BUKTI_TRANSAKSI"),
+    BACKUP("04_BACKUP")
+}
+
+enum class DrivePhotoCategory(val folderName: String, val labelId: String) {
+    FOTO_AWAL("01_FOTO_AWAL", "Foto Awal"),
+    FOTO_KERUSAKAN("02_FOTO_KERUSAKAN", "Foto Kerusakan"),
+    FOTO_PROSES("03_FOTO_PROSES", "Foto Proses"),
+    FOTO_HASIL("04_FOTO_HASIL", "Foto Hasil"),
+    BUKTI_TRANSAKSI("03_BUKTI_TRANSAKSI", "Bukti Transaksi");
+
+    companion object {
+        fun fromOrderDocType(docType: OrderPhotoDocType, caption: String? = null): DrivePhotoCategory {
+            if (docType == OrderPhotoDocType.DAMAGE_DETAIL) return FOTO_KERUSAKAN
+            val cap = caption?.lowercase().orEmpty()
+            if (docType == OrderPhotoDocType.INITIAL_CONDITION &&
+                (cap.contains("rusak") || cap.contains("sobek") || cap.contains("lepas") || cap.contains("kerusakan"))
+            ) {
+                return FOTO_KERUSAKAN
+            }
+            return when (docType) {
+                OrderPhotoDocType.INITIAL_CONDITION -> FOTO_AWAL
+                OrderPhotoDocType.DAMAGE_DETAIL -> FOTO_KERUSAKAN
+                OrderPhotoDocType.PROCESS -> FOTO_PROSES
+                OrderPhotoDocType.FINAL_RESULT -> FOTO_HASIL
+            }
+        }
+
+        fun fromWorkPhotoType(photoType: PhotoType): DrivePhotoCategory = when (photoType) {
+            PhotoType.BEFORE, PhotoType.SHOE_INITIAL -> FOTO_AWAL
+            PhotoType.PROCESS -> FOTO_PROSES
+            PhotoType.AFTER, PhotoType.QC_EVIDENCE -> FOTO_HASIL
+            PhotoType.PAYROLL_RECEIPT -> BUKTI_TRANSAKSI
+        }
+
+        fun safeFromFolder(raw: String?): DrivePhotoCategory =
+            entries.firstOrNull { it.folderName == raw || it.name == raw } ?: FOTO_AWAL
+    }
+}
+
 enum class OrderPhotoDocType(val labelId: String) {
     INITIAL_CONDITION("Kondisi Awal"),
+    DAMAGE_DETAIL("Foto Kerusakan"),
     PROCESS("Proses"),
     FINAL_RESULT("Hasil Akhir");
 
@@ -13,9 +67,10 @@ enum class OrderPhotoDocType(val labelId: String) {
 
 enum class PhotoUploadStatus(val labelId: String) {
     PENDING("Menunggu Upload"),
-    UPLOADING("Mengunggah..."),
-    UPLOADED("Tersimpan"),
-    FAILED("Gagal Upload");
+    UPLOADING("Sedang Upload"),
+    UPLOADED("Upload Berhasil"),
+    FAILED("Upload Gagal"),
+    WAITING_SYNC("Menunggu Sinkronisasi");
 
     companion object {
         fun safeFrom(raw: String?): PhotoUploadStatus =
@@ -37,21 +92,30 @@ data class OrderPhoto(
     val uploadedById: String = "",
     val uploadedByName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    // Additive Firebase Storage & async upload metadata (defaults preserve legacy Base64 records)
+    // Additive Google Drive & Firebase Storage async upload metadata (defaults preserve legacy records)
+    val storageProvider: String? = null,
+    val driveFileId: String? = null,
+    val driveThumbFileId: String? = null,
+    val driveFolderId: String? = null,
+    val driveFileName: String? = null,
+    val driveCategory: String? = null,
     val storagePath: String? = null,
     val downloadUrl: String? = null,
     val thumbnailPath: String? = null,
     val thumbnailUrl: String? = null,
     val uploadStatus: String = PhotoUploadStatus.UPLOADED.name,
-    val uploadError: String? = null
+    val uploadError: String? = null,
+    val retryCount: Int = 0
 ) {
     val uploadStatusEnum: PhotoUploadStatus get() = PhotoUploadStatus.safeFrom(uploadStatus)
     val isFailedUpload: Boolean get() = uploadStatusEnum == PhotoUploadStatus.FAILED
+    val isWaitingSync: Boolean get() = uploadStatusEnum == PhotoUploadStatus.WAITING_SYNC
     val isUploading: Boolean get() = uploadStatusEnum == PhotoUploadStatus.PENDING || uploadStatusEnum == PhotoUploadStatus.UPLOADING
+    val isGoogleDriveBacked: Boolean get() = storageProvider == ImageStorageProvider.GOOGLE_DRIVE.name || !driveFileId.isNullOrBlank()
 }
 
 /**
- * Validated in-memory photo attachment waiting to be persisted and uploaded asynchronously to Firebase Storage.
+ * Validated in-memory photo attachment waiting to be persisted and uploaded asynchronously.
  */
 data class PendingOrderPhoto(
     val localId: String,
@@ -62,7 +126,8 @@ data class PendingOrderPhoto(
     val isPrimary: Boolean = false,
     val caption: String = "Kondisi Awal Sepatu",
     val targetShoeIndex: Int? = null,
-    val thumbnailBytes: ByteArray = ByteArray(0)
+    val thumbnailBytes: ByteArray = ByteArray(0),
+    val docType: OrderPhotoDocType = OrderPhotoDocType.INITIAL_CONDITION
 )
 
 enum class PrinterConnectionType(val labelId: String, val description: String) {

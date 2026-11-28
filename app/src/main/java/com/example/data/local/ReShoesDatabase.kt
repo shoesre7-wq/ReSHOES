@@ -212,18 +212,28 @@ interface ReShoesDao {
     suspend fun getWorkPhotoById(id: String): WorkPhotoEntity?
 
     @Query(
-        "UPDATE work_photos SET storagePath = :storagePath, downloadUrl = :downloadUrl, " +
+        "UPDATE work_photos SET storageProvider = :storageProvider, driveFileId = :driveFileId, " +
+            "driveThumbFileId = :driveThumbFileId, driveFolderId = :driveFolderId, " +
+            "driveFileName = :driveFileName, driveCategory = :driveCategory, " +
+            "storagePath = :storagePath, downloadUrl = :downloadUrl, " +
             "thumbnailPath = :thumbnailPath, thumbnailUrl = :thumbnailUrl, " +
-            "uploadStatus = :uploadStatus, uploadError = :uploadError WHERE id = :id"
+            "uploadStatus = :uploadStatus, uploadError = :uploadError, retryCount = :retryCount WHERE id = :id"
     )
     suspend fun updateWorkPhotoUploadState(
         id: String,
+        storageProvider: String?,
+        driveFileId: String?,
+        driveThumbFileId: String?,
+        driveFolderId: String?,
+        driveFileName: String?,
+        driveCategory: String?,
         storagePath: String?,
         downloadUrl: String?,
         thumbnailPath: String?,
         thumbnailUrl: String?,
         uploadStatus: String,
-        uploadError: String?
+        uploadError: String?,
+        retryCount: Int
     )
 
     @Query("DELETE FROM technicians WHERE id IN (:ids)")
@@ -294,7 +304,7 @@ interface ReShoesDao {
         WhatsAppMessageLogEntity::class,
         StageProgressHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
@@ -570,6 +580,32 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // Non-destructive additive Google Drive Owner centralized storage columns
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN storageProvider TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN driveFileId TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN driveThumbFileId TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN driveFolderId TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN driveFileName TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN driveCategory TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN retryCount INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN transactionId TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN storageProvider TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN driveFileId TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN driveThumbFileId TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN driveFolderId TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN driveFileName TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN driveCategory TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN retryCount INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE system_settings ADD COLUMN imageStorageProvider TEXT NOT NULL DEFAULT 'GOOGLE_DRIVE'")
+                db.execSQL("ALTER TABLE system_settings ADD COLUMN driveWebAppUrl TEXT")
+                db.execSQL("ALTER TABLE system_settings ADD COLUMN driveRootFolderId TEXT")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -577,7 +613,7 @@ abstract class ReShoesDatabase : RoomDatabase() {
                     ReShoesDatabase::class.java,
                     "reshoes_technician_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

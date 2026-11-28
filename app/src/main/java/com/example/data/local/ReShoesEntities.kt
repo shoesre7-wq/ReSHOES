@@ -294,6 +294,7 @@ data class WorkAssignmentEntity(
 data class WorkPhotoEntity(
     @PrimaryKey val id: String,
     val assignmentId: String,
+    val transactionId: String? = null,
     val shoeId: String?,
     val shoeCode: String?,
     val photoType: String,
@@ -302,6 +303,12 @@ data class WorkPhotoEntity(
     val uploadedById: String,
     val uploadedByName: String,
     val createdAt: Long,
+    val storageProvider: String? = null,
+    val driveFileId: String? = null,
+    val driveThumbFileId: String? = null,
+    val driveFolderId: String? = null,
+    val driveFileName: String? = null,
+    val driveCategory: String? = null,
     val storagePath: String? = null,
     val downloadUrl: String? = null,
     val thumbnailPath: String? = null,
@@ -310,11 +317,13 @@ data class WorkPhotoEntity(
     val mimeType: String = "image/jpeg",
     val fileSizeBytes: Long = 0L,
     val uploadStatus: String = "UPLOADED",
-    val uploadError: String? = null
+    val uploadError: String? = null,
+    val retryCount: Int = 0
 ) {
     fun toDomain(): WorkPhoto = WorkPhoto(
         id = id,
         assignmentId = assignmentId,
+        transactionId = transactionId,
         shoeId = shoeId,
         shoeCode = shoeCode,
         photoType = photoType,
@@ -323,6 +332,12 @@ data class WorkPhotoEntity(
         uploadedById = uploadedById,
         uploadedByName = uploadedByName,
         createdAt = createdAt,
+        storageProvider = storageProvider,
+        driveFileId = driveFileId,
+        driveThumbFileId = driveThumbFileId,
+        driveFolderId = driveFolderId,
+        driveFileName = driveFileName,
+        driveCategory = driveCategory,
         storagePath = storagePath,
         downloadUrl = downloadUrl,
         thumbnailPath = thumbnailPath,
@@ -331,7 +346,8 @@ data class WorkPhotoEntity(
         mimeType = mimeType,
         fileSizeBytes = fileSizeBytes,
         uploadStatus = uploadStatus,
-        uploadError = uploadError
+        uploadError = uploadError,
+        retryCount = retryCount
     )
 }
 
@@ -573,6 +589,9 @@ data class SystemSettingsEntity(
     val biMonthlyCycleMonths: Long,
     val lastArchivePeriod: String?,
     val nextArchiveSchedule: String?,
+    val imageStorageProvider: String = "GOOGLE_DRIVE",
+    val driveWebAppUrl: String? = null,
+    val driveRootFolderId: String? = null,
     val createdAt: Long,
     val updatedAt: Long
 ) {
@@ -584,6 +603,9 @@ data class SystemSettingsEntity(
         biMonthlyCycleMonths = biMonthlyCycleMonths,
         lastArchivePeriod = lastArchivePeriod,
         nextArchiveSchedule = nextArchiveSchedule,
+        imageStorageProvider = imageStorageProvider,
+        driveWebAppUrl = driveWebAppUrl,
+        driveRootFolderId = driveRootFolderId,
         createdAt = createdAt,
         updatedAt = updatedAt
     )

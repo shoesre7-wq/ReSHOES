@@ -5,8 +5,11 @@ import com.example.data.AppRole
 import com.example.data.ArchiveBatch
 import com.example.data.ArchiveStatus
 import com.example.data.AssignmentStatus
+import com.example.data.DrivePhotoCategory
+import com.example.data.DriveRootSection
 import com.example.data.FinancialAdjustment
 import com.example.data.FinancialPeriodSnapshot
+import com.example.data.ImageStorageProvider
 import com.example.data.OpexCategoryCode
 import com.example.data.OpexStatus
 import com.example.data.Order
@@ -250,6 +253,81 @@ class FirestoreManagementWrites(
                     entityType = "system_settings",
                     entityId = "settings_default",
                     details = "Pengaturan workshop diperbarui ($shopName, maks $maxActiveTasks tugas, siklus $cycleMonths bln)"
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, FirestoreOperationType.UPDATE, "system_settings/settings_default", auth)
+            Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
+        }
+    }
+
+    // --- 3B. Centralized Google Drive Owner Storage Settings (Owner Only) ---
+    suspend fun updateDriveStorageSettings(
+        actor: PinAccount,
+        provider: ImageStorageProvider,
+        driveWebAppUrl: String?,
+        driveRootFolderId: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = central.requireUid()
+            require(actor.appRole == AppRole.OWNER) {
+                "Hanya Owner yang dapat mengubah konfigurasi Google Drive terpusat."
+            }
+            val cleanUrl = driveWebAppUrl?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanUrl != null && !GoogleDrivePathPolicy.isValidAppsScriptWebAppUrl(cleanUrl)) {
+                throw IllegalArgumentException(
+                    "URL Web App tidak valid. Harus berformat https://script.google.com/macros/s/.../exec"
+                )
+            }
+            val cleanRootId = driveRootFolderId?.trim()?.take(200)?.takeIf { it.isNotBlank() }
+
+            val ref = db.collection("system_settings").document("settings_default")
+            val exists = ref.get().await().exists()
+            val batch = db.batch()
+            if (exists) {
+                batch.update(
+                    ref,
+                    mapOf(
+                        "imageStorageProvider" to provider.name,
+                        "driveWebAppUrl" to cleanUrl,
+                        "driveRootFolderId" to cleanRootId,
+                        "updatedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    ref,
+                    compactMap(
+                        "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                        "shopName" to "ReShoes Shoecare",
+                        "maxActiveTasksPerTech" to 3L,
+                        "orderSequence" to 0L,
+                        "biMonthlyCycleMonths" to 2L,
+                        "nextArchiveSchedule" to Formatters.nextArchiveScheduleLabel(),
+                        "imageStorageProvider" to provider.name,
+                        "driveWebAppUrl" to cleanUrl,
+                        "driveRootFolderId" to cleanRootId,
+                        "updatedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                db.collection("audit_logs").document(central.newCloudId("log")),
+                central.buildAuditMap(
+                    actorUid = uid,
+                    actorName = actor.displayName,
+                    actorRole = actor.role,
+                    action = "DRIVE_STORAGE_CONFIGURED",
+                    entityType = "system_settings",
+                    entityId = "settings_default",
+                    details = "Konfigurasi penyimpanan foto diperbarui ke ${provider.labelId} (${if (cleanUrl != null) "Web App Aktif" else "Belum diset"})"
                 )
             )
             batch.commit().await()
@@ -526,15 +604,20 @@ class FirestoreManagementWrites(
                     payroll.id,
                     photoId
                 )
+                val receiptCaption = "Bukti transfer ${payroll.technicianName} (${Formatters.formatRupiah(amountRp)})"
                 uploadTask = WorkPhotoUploadTask(
                     photoId = photoId,
                     assignmentId = payroll.id,
+                    transactionId = payroll.id,
                     localFilePath = localPath,
                     localThumbPath = localThumbPath,
                     storagePath = storagePath,
                     thumbnailPath = thumbnailPath,
                     mimeType = receiptPhoto.mimeType,
-                    fileSizeBytes = receiptPhoto.fileSizeBytes
+                    fileSizeBytes = receiptPhoto.fileSizeBytes,
+                    driveCategory = DrivePhotoCategory.BUKTI_TRANSAKSI,
+                    rootSection = DriveRootSection.BUKTI_TRANSAKSI,
+                    caption = receiptCaption
                 )
             }
 
@@ -558,16 +641,20 @@ class FirestoreManagementWrites(
                         compactMap(
                             "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
                             "assignmentId" to payroll.id,
+                            "transactionId" to payroll.id,
                             "shoeCode" to payroll.periodMonth,
                             "photoType" to PhotoType.PAYROLL_RECEIPT.name,
                             "imageBase64" to "",
+                            "driveFileName" to GoogleDrivePathPolicy.deterministicFileName(receiptPhotoId, taskForDoc.mimeType),
+                            "driveCategory" to DrivePhotoCategory.BUKTI_TRANSAKSI.folderName,
                             "storagePath" to taskForDoc.storagePath,
                             "thumbnailPath" to taskForDoc.thumbnailPath,
                             "localFilePath" to taskForDoc.localFilePath.take(300),
                             "mimeType" to taskForDoc.mimeType.take(50),
                             "fileSizeBytes" to taskForDoc.fileSizeBytes,
-                            "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
-                            "caption" to "Bukti transfer ${payroll.technicianName} (${Formatters.formatRupiah(amountRp)})",
+                            "uploadStatus" to PhotoUploadStatus.PENDING.name,
+                            "retryCount" to 0L,
+                            "caption" to taskForDoc.caption,
                             "uploadedByUid" to uid,
                             "uploadedByName" to actor.displayName.take(80),
                             "createdAt" to FieldValue.serverTimestamp(),

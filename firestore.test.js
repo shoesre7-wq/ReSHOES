@@ -1190,4 +1190,226 @@ test("6-Account E2E: Admin creates order, Owner inspects, Tech 1-4 sync status &
   );
 });
 
+// =========================================================================
+// 10. GOOGLE DRIVE OWNER CENTRALIZED IMAGE STORAGE & SSRF / RBAC RULES
+// =========================================================================
+
+test("Google Drive Owner config: Owner sets valid Apps Script URL; SSRF URLs & non-Owner edits strictly rejected", async () => {
+  await seedSixAccountRoster();
+  const oDb = ownerDb();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const ts = pastDate(1500);
+
+  const validWebAppUrl = "https://script.google.com/macros/s/AKfycbx1234567890_VALID_ReshoesApp/exec";
+
+  // Owner succeeds setting valid Google Apps Script Web App URL + GOOGLE_DRIVE provider
+  await assertSucceeds(
+    oDb.collection("system_settings").doc("settings_default").update({
+      imageStorageProvider: "GOOGLE_DRIVE",
+      driveWebAppUrl: validWebAppUrl,
+      driveRootFolderId: "1DriveRootFolderIdReshoesOwner",
+      updatedByUid: OWNER_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // SSRF Guard: arbitrary external URL, HTTP URL, or non-exec Google URL MUST FAIL even for Owner
+  await assertFails(
+    oDb.collection("system_settings").doc("settings_default").update({
+      driveWebAppUrl: "https://evil.example.com/steal-tokens",
+      updatedByUid: OWNER_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    oDb.collection("system_settings").doc("settings_default").update({
+      driveWebAppUrl: "http://script.google.com/macros/s/AKfycbx123/exec",
+      updatedByUid: OWNER_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    oDb.collection("system_settings").doc("settings_default").update({
+      driveWebAppUrl: "https://script.google.com/macros/s/AKfycbx123/dev?evil=1",
+      updatedByUid: OWNER_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin & Technician CANNOT modify driveWebAppUrl or imageStorageProvider
+  await assertFails(
+    aDb.collection("system_settings").doc("settings_default").update({
+      driveWebAppUrl: validWebAppUrl,
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    t1Db.collection("system_settings").doc("settings_default").update({
+      imageStorageProvider: "FIREBASE_STORAGE",
+      updatedByUid: TECH1_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // All 6 active accounts CAN read the synced Drive configuration (non-secret Web App URL)
+  for (const dbRef of [oDb, aDb, t1Db, tech2Db(), tech3Db(), tech4Db()]) {
+    const snap = await assertSucceeds(dbRef.collection("system_settings").doc("settings_default").get());
+    if (snap.data().driveWebAppUrl !== validWebAppUrl) {
+      throw new Error("All 6 active accounts must receive Owner's synced Drive Web App URL");
+    }
+  }
+});
+
+test("Google Drive Owner photos: all 6 accounts upload & sync Drive File IDs, WAITING_SYNC->UPLOADED lifecycle, outsider denied", async () => {
+  await seedSixAccountRoster();
+  const ts = pastDate(3000);
+  const ts2 = pastDate(1000);
+  const oDb = ownerDb();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const t2Db = tech2Db();
+  const t3Db = tech3Db();
+  const t4Db = tech4Db();
+  const outDb = outsiderDb();
+
+  // Admin creates DAMAGE_DETAIL order photo starting in PENDING -> offline WAITING_SYNC -> UPLOADED with Drive File IDs
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_drive_01").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_drive_100",
+      shoeId: "sh_drive_100",
+      filePath: "/private/order_photos/oph_drive_01.jpg",
+      thumbnailBase64: "",
+      driveFileName: "oph_drive_01.jpg",
+      driveCategory: "02_FOTO_KERUSAKAN",
+      uploadStatus: "PENDING",
+      retryCount: 0,
+      mimeType: "image/jpeg",
+      fileSizeBytes: 512000,
+      docType: "DAMAGE_DETAIL",
+      isPrimary: true,
+      caption: "Sol depan robek",
+      uploadedByUid: ADMIN_UID,
+      uploadedByName: "Admin Workshop",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Offline transition: PENDING -> WAITING_SYNC
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_drive_01").update({
+      storageProvider: "GOOGLE_DRIVE",
+      uploadStatus: "WAITING_SYNC",
+      uploadError: "Menunggu koneksi internet untuk sinkronisasi foto.",
+      retryCount: 0,
+      updatedAt: ts2,
+    })
+  );
+
+  // Reconnect transition: WAITING_SYNC -> UPLOADED with Google Drive File ID (no public URL needed!)
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_drive_01").update({
+      storageProvider: "GOOGLE_DRIVE",
+      driveFileId: "1DriveFile_oph_drive_01_FULL",
+      driveThumbFileId: "1DriveFile_oph_drive_01_THUMB",
+      driveFolderId: "1DriveFolder_02_KERUSAKAN",
+      driveFileName: "oph_drive_01.jpg",
+      driveCategory: "02_FOTO_KERUSAKAN",
+      storagePath: "RESHOES_DATABASE_OWNER/01_TRANSAKSI/ord_drive_100/02_FOTO_KERUSAKAN/oph_drive_01.jpg",
+      downloadUrl: "gdrive://1DriveFile_oph_drive_01_FULL",
+      thumbnailPath: "RESHOES_DATABASE_OWNER/01_TRANSAKSI/ord_drive_100/02_FOTO_KERUSAKAN/oph_drive_01.jpg",
+      thumbnailUrl: "gdrive://1DriveFile_oph_drive_01_THUMB",
+      uploadStatus: "UPLOADED",
+      uploadError: null,
+      retryCount: 1,
+      updatedAt: ts2,
+    })
+  );
+
+  // All 4 Technicians upload work photos to central Firestore with Drive metadata concurrently
+  const techEntries = [
+    { db: t1Db, uid: TECH1_UID, name: "Andi", docId: "pho_drv_t1", cat: "01_FOTO_AWAL", pType: "BEFORE" },
+    { db: t2Db, uid: TECH2_UID, name: "Budi", docId: "pho_drv_t2", cat: "03_FOTO_PROSES", pType: "PROCESS" },
+    { db: t3Db, uid: TECH3_UID, name: "Citra", docId: "pho_drv_t3", cat: "04_FOTO_HASIL", pType: "AFTER" },
+    { db: t4Db, uid: TECH4_UID, name: "Dimas", docId: "pho_drv_t4", cat: "04_FOTO_HASIL", pType: "AFTER" },
+  ];
+
+  for (const item of techEntries) {
+    await assertSucceeds(
+      item.db.collection("work_photos").doc(item.docId).set({
+        workshopId: WORKSHOP_ID,
+        assignmentId: "asg_drive_100",
+        transactionId: "ord_drive_100",
+        shoeId: "sh_drive_100",
+        shoeCode: "RS-0100-01",
+        photoType: item.pType,
+        imageBase64: "",
+        driveFileName: `${item.docId}.jpg`,
+        driveCategory: item.cat,
+        localFilePath: `/private/work_photos/${item.docId}.jpg`,
+        mimeType: "image/jpeg",
+        fileSizeBytes: 380000,
+        uploadStatus: "PENDING",
+        retryCount: 0,
+        caption: `Dokumentasi ${item.name}`,
+        uploadedByUid: item.uid,
+        uploadedByName: item.name,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    await assertSucceeds(
+      item.db.collection("work_photos").doc(item.docId).update({
+        storageProvider: "GOOGLE_DRIVE",
+        driveFileId: `1DriveFile_${item.docId}_FULL`,
+        driveThumbFileId: `1DriveFile_${item.docId}_THUMB`,
+        driveFolderId: `1DriveFolder_${item.cat}`,
+        driveFileName: `${item.docId}.jpg`,
+        driveCategory: item.cat,
+        storagePath: `RESHOES_DATABASE_OWNER/01_TRANSAKSI/ord_drive_100/${item.cat}/${item.docId}.jpg`,
+        downloadUrl: `gdrive://1DriveFile_${item.docId}_FULL`,
+        thumbnailUrl: `gdrive://1DriveFile_${item.docId}_THUMB`,
+        uploadStatus: "UPLOADED",
+        uploadError: null,
+        retryCount: 0,
+        updatedAt: ts2,
+      })
+    );
+  }
+
+  // Owner & Admin can read all 4 technician Drive-backed photos immediately
+  for (const item of techEntries) {
+    const ownerView = await assertSucceeds(oDb.collection("work_photos").doc(item.docId).get());
+    if (ownerView.data().driveFileId !== `1DriveFile_${item.docId}_FULL`) {
+      throw new Error(`Owner failed to read Drive File ID for ${item.docId}`);
+    }
+  }
+
+  // Invalid driveCategory rejected
+  await assertFails(
+    t1Db.collection("work_photos").doc("pho_drv_bad_cat").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "asg_drive_100",
+      photoType: "BEFORE",
+      imageBase64: "",
+      driveCategory: "99_HACKED_FOLDER",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 100000,
+      uploadStatus: "PENDING",
+      uploadedByUid: TECH1_UID,
+      uploadedByName: "Andi",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Outsider strictly denied reading or writing Drive-backed photos
+  await assertFails(outDb.collection("order_photos").doc("oph_drive_01").get());
+  await assertFails(outDb.collection("work_photos").doc("pho_drv_t1").get());
+});
+
+
 
