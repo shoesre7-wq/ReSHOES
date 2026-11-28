@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -63,33 +64,46 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ReShoesRepository
 import com.example.data.local.ReShoesDatabase
+import com.example.data.remote.CloudMembershipState
+import com.example.data.remote.CloudSyncState
+import com.example.data.remote.FirestoreCentralRepository
+import com.example.data.remote.SyncStage
+import com.example.data.remote.attemptAutoGoogleSignIn
+import com.example.data.remote.authStateFlow
+import com.example.data.remote.launchInteractiveGoogleSignIn
+import com.example.data.remote.performSafeGoogleSignOut
 import com.example.ui.ReShoesViewModel
 import com.example.ui.screens.ArchiveScreen
 import com.example.ui.screens.AuditAndProfileScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreateOrderDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
-import com.example.ui.screens.OrdersScreen
+import com.example.ui.screens.GoogleSignInScreen
+import com.example.ui.screens.MembershipGateScreen
 import com.example.ui.screens.OrderReceiptAndWhatsAppDialog
+import com.example.ui.screens.OrdersScreen
 import com.example.ui.screens.PosPrinterWhatsAppScreen
 import com.example.ui.screens.QualityControlScreen
 import com.example.ui.screens.ReportsScreen
@@ -106,7 +120,12 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.ReShoesTheme
 import com.example.ui.theme.tabular
+import com.example.util.ConnectivityMonitor
 import com.example.util.configureAppCheck
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,17 +151,111 @@ private data class PrimaryNavItem(
     val badgeCount: Int = 0
 )
 
+/**
+ * Root auth-gated composition.
+ * While unauthenticated, ONLY GoogleSignInScreen is mounted (zero Firestore queries).
+ * Once signed in, key(user.uid) scopes the ViewModel & listeners strictly to the active UID.
+ */
 @Composable
 private fun ReShoesAppRoot() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val currentUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    var isSigningIn by remember { mutableStateOf(false) }
+    var signInError by remember { mutableStateOf<String?>(null) }
+    var attemptedAutoSignIn by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentUser) {
+        if (currentUser == null && !attemptedAutoSignIn) {
+            attemptedAutoSignIn = true
+            attemptAutoGoogleSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = {
+                    isSigningIn = false
+                    signInError = null
+                },
+                onUnauthenticated = {
+                    isSigningIn = false
+                }
+            )
+        } else if (currentUser != null) {
+            isSigningIn = false
+            signInError = null
+        }
+    }
+
+    val signedInUser = currentUser
+    if (signedInUser == null) {
+        GoogleSignInScreen(
+            isBusy = isSigningIn,
+            errorMessage = signInError,
+            onSignInWithGoogle = {
+                isSigningIn = true
+                signInError = null
+                launchInteractiveGoogleSignIn(
+                    context = context,
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onAuthSuccess = {
+                        isSigningIn = false
+                        signInError = null
+                    },
+                    onAuthError = { msg ->
+                        isSigningIn = false
+                        signInError = msg
+                    },
+                    onAuthCancelled = {
+                        isSigningIn = false
+                    }
+                )
+            },
+            onClearError = { signInError = null }
+        )
+        return
+    }
+
+    key(signedInUser.uid) {
+        AuthenticatedReShoesWorkspace(
+            currentUser = signedInUser,
+            credentialManager = credentialManager
+        )
+    }
+}
+
+@Composable
+private fun AuthenticatedReShoesWorkspace(
+    currentUser: FirebaseUser,
+    credentialManager: CredentialManager
+) {
+    val context = LocalContext.current
     val app = context.applicationContext as Application
+    val scope = rememberCoroutineScope()
 
     val viewModel: ReShoesViewModel = viewModel(
+        key = currentUser.uid,
         factory = viewModelFactory {
             initializer {
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val firestore = FirebaseFirestore.getInstance(databaseId)
                 val db = ReShoesDatabase.getInstance(app)
                 val repository = ReShoesRepository(db = db)
-                ReShoesViewModel(repository = repository)
+                val cloudRepo = FirestoreCentralRepository(
+                    firestore = firestore,
+                    localDb = db,
+                    auth = Firebase.auth
+                )
+                ReShoesViewModel(
+                    repository = repository,
+                    cloudRepo = cloudRepo,
+                    isOnlineFlow = ConnectivityMonitor.observeIsOnline(app),
+                    currentUser = currentUser
+                )
             }
         }
     )
@@ -156,14 +269,20 @@ private fun ReShoesAppRoot() {
         }
     }
 
-    // PIN Gate — no Google Sign-In
-    if (uiState.loggedInAccount == null) {
-        AuthScreen(
-            uiState = uiState,
-            onSubmitPin = { accountId, rawPin ->
-                viewModel.verifyPinLogin(accountId, rawPin)
-            },
-            onClearError = { viewModel.clearAuthError() }
+    val performSignOut: () -> Unit = {
+        performSafeGoogleSignOut(
+            credentialManager = credentialManager,
+            scope = scope,
+            beforeFirebaseSignOut = { viewModel.detachCloudListeners() }
+        )
+    }
+
+    // Membership Gate: Loading / Uninvited / Deactivated / Error
+    if (uiState.cloudMembership !is CloudMembershipState.Active || uiState.loggedInAccount == null) {
+        MembershipGateScreen(
+            state = uiState.cloudMembership,
+            onRetry = { viewModel.startMembershipWatcher() },
+            onSignOut = performSignOut
         )
         return
     }
@@ -352,6 +471,13 @@ private fun ReShoesAppRoot() {
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
+                    // Compact Live Connection, Identity & Real-Time Sync Status Strip
+                    CloudSyncStatusStrip(
+                        userName = uiState.currentUserName,
+                        roleLabel = uiState.activeViewRole.labelId,
+                        syncState = uiState.cloudSyncState
+                    )
+
                     if (uiState.isBusy) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -412,7 +538,7 @@ private fun ReShoesAppRoot() {
                                     strokeWidth = 2.5.dp
                                 )
                                 Text(
-                                    text = "Menyiapkan workspace ReShoes...",
+                                    text = "Menyinkronkan workspace ReShoes...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = AppColors.TextSecondary
                                 )
@@ -623,10 +749,19 @@ private fun ReShoesAppRoot() {
                                 onUpdateSettings = { shopName, maxTasks, cycleMonths ->
                                     viewModel.updateSettings(shopName, maxTasks, cycleMonths)
                                 },
-                                onChangeAccountPin = { targetId, curPin, newPin, onDone ->
-                                    viewModel.changeAccountPin(targetId, curPin, newPin, onDone)
+                                onInviteAccount = { email, displayName, role, slotCode, linkedTechId, onDone ->
+                                    viewModel.inviteWorkshopAccount(email, displayName, role, slotCode, linkedTechId, onDone)
                                 },
-                                onSignOut = { viewModel.logout() },
+                                onToggleMemberActive = { member, active ->
+                                    viewModel.toggleWorkshopMemberActive(member, active)
+                                },
+                                onDeleteInvite = { invite ->
+                                    viewModel.deleteWorkshopInvite(invite)
+                                },
+                                onDeleteMember = { member ->
+                                    viewModel.deleteWorkshopMember(member)
+                                },
+                                onSignOut = performSignOut,
                                 onBack = { currentRoute = "dashboard" },
                                 showBackButton = uiState.isManager
                             )
@@ -691,6 +826,91 @@ private fun ReShoesAppRoot() {
                     )
                 },
                 onDismiss = { viewModel.clearRecentlyCreatedOrderNumber() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CloudSyncStatusStrip(
+    userName: String,
+    roleLabel: String,
+    syncState: CloudSyncState
+) {
+    val dotColor = when {
+        !syncState.isOnline -> AppColors.Warning
+        syncState.stage == SyncStage.ERROR -> AppColors.Error
+        syncState.stage == SyncStage.SYNCING || syncState.stage == SyncStage.PENDING_WRITES -> AppColors.PrimaryHover
+        else -> AppColors.Success
+    }
+    val statusText = when {
+        !syncState.isOnline -> "Offline"
+        else -> syncState.stage.labelId
+    }
+
+    Surface(
+        color = AppColors.SurfacePrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cloud_sync_status_strip")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.Md, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = userName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AppColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        color = AppColors.PrimaryTint,
+                        shape = RoundedCornerShape(AppRadius.Sm),
+                        border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = roleLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.PrimaryHover,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dotColor,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = AppComponentSize.BorderHairline,
+                color = AppColors.DividerSubtle
             )
         }
     }

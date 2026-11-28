@@ -170,6 +170,43 @@ interface ReShoesDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAuditLog(item: AuditLogEntity)
+
+    // --- Cloud Mirror Sync Upserts (idempotent REPLACE for real-time Firestore listeners) ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWorkPhotos(items: List<WorkPhotoEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQcInspections(items: List<QcInspectionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPayrollPayments(items: List<PayrollPaymentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFinancialAdjustments(items: List<FinancialAdjustmentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchiveBatches(items: List<ArchiveBatchEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAuditLogs(items: List<AuditLogEntity>)
+
+    @Query("DELETE FROM technician_earnings")
+    suspend fun clearEarningsCache()
+
+    @Query("DELETE FROM payrolls")
+    suspend fun clearPayrollsCache()
+
+    @Query("DELETE FROM payroll_payments")
+    suspend fun clearPayrollPaymentsCache()
+
+    @Query("DELETE FROM financial_adjustments")
+    suspend fun clearFinancialAdjustmentsCache()
+
+    @Query("DELETE FROM audit_logs")
+    suspend fun clearAuditLogsCache()
+
+    @Query("DELETE FROM archive_batches")
+    suspend fun clearArchiveBatchesCache()
 }
 
 @Database(

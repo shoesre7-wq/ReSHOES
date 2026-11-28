@@ -8,16 +8,144 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const OWNER_UID = "owner_shoesre7";
-const TECH_A_UID = "tech_budi_101";
-const TECH_B_UID = "tech_andi_202";
-const OUTSIDER_UID = "outsider_999";
+const WORKSHOP_ID = "reshoes_main";
 
-const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const OWNER_UID = "uid_owner_01";
+const OWNER_EMAIL = "shoesre7@gmail.com";
+const ADMIN_UID = "uid_admin_01";
+const ADMIN_EMAIL = "admin@reshoes.id";
+const TECH1_UID = "uid_tech_01";
+const TECH1_EMAIL = "tech1@reshoes.id";
+const TECH2_UID = "uid_tech_02";
+const TECH2_EMAIL = "tech2@reshoes.id";
+const OUTSIDER_UID = "uid_outsider_99";
+const OUTSIDER_EMAIL = "random@outsider.com";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function pastDate(offsetMs = 2000) {
-  return new Date(Date.now() - offsetMs);
+function pastDate(msAgo = 5000) {
+  return new Date(Date.now() - msAgo);
+}
+
+function futureDate(msAhead = 60000) {
+  return new Date(Date.now() + msAhead);
+}
+
+function sanitizeInviteKey(email) {
+  return email
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "_");
+}
+
+function ownerDb() {
+  return testEnv
+    .authenticatedContext(OWNER_UID, {
+      email: OWNER_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function adminDb() {
+  return testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function tech1Db() {
+  return testEnv
+    .authenticatedContext(TECH1_UID, {
+      email: TECH1_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function tech2Db() {
+  return testEnv
+    .authenticatedContext(TECH2_UID, {
+      email: TECH2_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function outsiderDb() {
+  return testEnv
+    .authenticatedContext(OUTSIDER_UID, {
+      email: OUTSIDER_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+async function seedSixAccountRoster() {
+  const ts = pastDate(20000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("workshop_members").doc(OWNER_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: OWNER_UID,
+      email: OWNER_EMAIL,
+      displayName: "Owner ReShoes",
+      role: "OWNER",
+      slotCode: "OWNER",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workshop_members").doc(ADMIN_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      displayName: "Admin Workshop",
+      role: "ADMIN",
+      slotCode: "ADMIN",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workshop_members").doc(TECH1_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH1_UID,
+      email: TECH1_EMAIL,
+      displayName: "Andi",
+      role: "TECHNICIAN",
+      slotCode: "TEK-01",
+      linkedTechnicianId: "tech_01",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workshop_members").doc(TECH2_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH2_UID,
+      email: TECH2_EMAIL,
+      displayName: "Budi",
+      role: "TECHNICIAN",
+      slotCode: "TEK-02",
+      linkedTechnicianId: "tech_02",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("system_settings").doc("settings_default").set({
+      workshopId: WORKSHOP_ID,
+      shopName: "ReShoes Shoecare",
+      maxActiveTasksPerTech: 3,
+      orderSequence: 10,
+      biMonthlyCycleMonths: 2,
+      updatedByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 }
 
 before(async () => {
@@ -44,387 +172,468 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users cannot read or write any collection", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("orders").get());
-  await assertFails(unauthDb.collection("work_assignments").get());
-  await assertFails(unauthDb.collection("technician_earnings").get());
-  await assertFails(unauthDb.collection("payrolls").get());
-  await assertFails(unauthDb.collection("users").doc(OWNER_UID).get());
+// =========================================================================
+// 1. UNAUTHENTICATED, OUTSIDER & EMAIL SPOOFING TESTS
+// =========================================================================
+
+test("Unauthenticated user and outsider are denied all reads & writes", async () => {
+  await seedSixAccountRoster();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const outsider = outsiderDb();
+
+  await assertFails(
+    unauth.collection("orders").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    outsider.collection("orders").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    outsider.collection("workshop_members").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    outsider.collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
 });
 
-test("User profile: prevents role self-escalation and email spoofing without email_verified", async () => {
-  const now = pastDate();
+test("Email spoofing (unverified owner email) is strictly rejected", async () => {
+  const spoofedOwner = testEnv
+    .authenticatedContext("uid_spoof", {
+      email: OWNER_EMAIL,
+      email_verified: false,
+    })
+    .firestore();
 
-  // Regular user cannot self-assign OWNER
-  const techDb = testEnv.authenticatedContext(TECH_A_UID, {
-    email: "budi@example.com",
-    email_verified: true,
-  }).firestore();
-
+  const ts = pastDate();
   await assertFails(
-    techDb.collection("users").doc(TECH_A_UID).set({
-      uid: TECH_A_UID,
-      displayName: "Budi",
-      email: "budi@example.com",
+    spoofedOwner.collection("workshop_members").doc("uid_spoof").set({
+      workshopId: WORKSHOP_ID,
+      uid: "uid_spoof",
+      email: OWNER_EMAIL,
+      displayName: "Fake Owner",
       role: "OWNER",
-      activeWorkshopOwnerUid: TECH_A_UID,
-      createdAt: now,
-      updatedAt: now,
+      slotCode: "OWNER",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
+});
 
-  // Spoofed owner email with email_verified=false must be rejected
-  const spoofDb = testEnv.authenticatedContext(OUTSIDER_UID, {
-    email: "shoesre7@gmail.com",
-    email_verified: false,
-  }).firestore();
+// =========================================================================
+// 2. INVITE CLAIM FLOW & ANTI-ROLE-ESCALATION
+// =========================================================================
 
-  await assertFails(
-    spoofDb.collection("users").doc(OUTSIDER_UID).set({
-      uid: OUTSIDER_UID,
-      displayName: "Spoofer",
-      email: "shoesre7@gmail.com",
-      role: "OWNER",
-      activeWorkshopOwnerUid: OUTSIDER_UID,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+test("Owner invites Technician -> Technician claims exact role -> self-escalation blocked", async () => {
+  const ts = pastDate();
+  const oDb = ownerDb();
 
-  // Regular user registering as TECHNICIAN succeeds, but cannot later escalate role
+  // Bootstrapped Owner registers self
   await assertSucceeds(
-    techDb.collection("users").doc(TECH_A_UID).set({
-      uid: TECH_A_UID,
-      displayName: "Budi Santoso",
-      email: "budi@example.com",
-      role: "TECHNICIAN",
-      activeWorkshopOwnerUid: TECH_A_UID,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  await assertFails(
-    techDb.collection("users").doc(TECH_A_UID).update({
-      role: "OWNER",
-      updatedAt: pastDate(500),
-    })
-  );
-
-  // Verified bootstrapped owner succeeds with role OWNER
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
-    email: "shoesre7@gmail.com",
-    email_verified: true,
-  }).firestore();
-
-  await assertSucceeds(
-    ownerDb.collection("users").doc(OWNER_UID).set({
+    oDb.collection("workshop_members").doc(OWNER_UID).set({
+      workshopId: WORKSHOP_ID,
       uid: OWNER_UID,
+      email: OWNER_EMAIL,
       displayName: "Owner ReShoes",
-      email: "shoesre7@gmail.com",
       role: "OWNER",
-      activeWorkshopOwnerUid: OWNER_UID,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-});
-
-test("Work assignments: atomic claim, technician progress, wage immutability, and query alignment", async () => {
-  const created = pastDate(10000);
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
-  const techADb = testEnv.authenticatedContext(TECH_A_UID).firestore();
-  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
-
-  const assignmentPayload = {
-    ownerUid: OWNER_UID,
-    memberUids: [OWNER_UID, TECH_A_UID],
-    orderId: "ord_1",
-    orderNumber: "RS-0001",
-    shoeId: "shoe_1",
-    shoeCode: "RS-0001-A",
-    shoeSummary: "Nike Air Force 1 - Putih",
-    serviceCode: "REGLUE",
-    serviceName: "Reglue",
-    stageCode: "BUFFING",
-    stageName: "Buffing",
-    stageOrder: 0,
-    requiredSkill: "REGLUE",
-    estimatedMinutes: 30,
-    wageSnapshotRp: 10000,
-    requireQc: true,
-    requirePhotoBefore: true,
-    requirePhotoProcess: false,
-    requirePhotoAfter: true,
-    status: "WAITING",
-    reworkCount: 0,
-    photoCount: 0,
-    archived: false,
-    deadlineMillis: Date.now() + 86400000,
-    createdAt: created,
-    updatedAt: created,
-  };
-
-  // Owner creates assignment
-  await assertSucceeds(ownerDb.collection("work_assignments").doc("asg_1").set(assignmentPayload));
-
-  // Ghost field rejected (Shadow Update Test)
-  await assertFails(
-    ownerDb.collection("work_assignments").doc("asg_ghost").set({
-      ...assignmentPayload,
-      ghostField: true,
+      slotCode: "OWNER",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
-  // Future timestamp rejected
-  await assertFails(
-    ownerDb.collection("work_assignments").doc("asg_future").set({
-      ...assignmentPayload,
-      createdAt: new Date(Date.now() + 60000),
-    })
-  );
-
-  // Filtered Kotlin query succeeds for member; unfiltered fails for outsider
+  const inviteKey = sanitizeInviteKey(TECH1_EMAIL);
   await assertSucceeds(
-    techADb.collection("work_assignments").where("memberUids", "array-contains", TECH_A_UID).get()
-  );
-  await assertFails(outsiderDb.collection("work_assignments").get());
-
-  // Technician self-assigns WAITING -> CLAIMED
-  await assertSucceeds(
-    techADb.collection("work_assignments").doc("asg_1").update({
-      status: "CLAIMED",
-      technicianId: "tech_rec_1",
-      technicianName: "Budi Santoso",
-      assignedToUid: TECH_A_UID,
-      updatedAt: pastDate(5000),
+    oDb.collection("workshop_invites").doc(inviteKey).set({
+      workshopId: WORKSHOP_ID,
+      email: TECH1_EMAIL,
+      displayName: "Andi",
+      role: "TECHNICIAN",
+      slotCode: "TEK-01",
+      linkedTechnicianId: "tech_01",
+      active: true,
+      createdByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
-  // Technician CANNOT tamper with wageSnapshotRp
+  const t1Db = tech1Db();
+  // Technician can read their own invite
+  await assertSucceeds(t1Db.collection("workshop_invites").doc(inviteKey).get());
+
+  // Technician CANNOT self-escalate to OWNER or ADMIN while claiming
   await assertFails(
-    techADb.collection("work_assignments").doc("asg_1").update({
-      wageSnapshotRp: 999999,
-      updatedAt: pastDate(4000),
+    t1Db.collection("workshop_members").doc(TECH1_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH1_UID,
+      email: TECH1_EMAIL,
+      displayName: "Andi",
+      role: "ADMIN",
+      slotCode: "TEK-01",
+      linkedTechnicianId: "tech_01",
+      inviteKey: inviteKey,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
-  // Assigned technician starts & submits to QC
+  // Technician succeeds when claiming EXACT invited role & slot
   await assertSucceeds(
-    techADb.collection("work_assignments").doc("asg_1").update({
-      status: "IN_PROGRESS",
-      startedAtMillis: Date.now() - 3000,
-      updatedAt: pastDate(3000),
+    t1Db.collection("workshop_members").doc(TECH1_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH1_UID,
+      email: TECH1_EMAIL,
+      displayName: "Andi",
+      role: "TECHNICIAN",
+      slotCode: "TEK-01",
+      linkedTechnicianId: "tech_01",
+      inviteKey: inviteKey,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
-  await assertSucceeds(
-    techADb.collection("work_assignments").doc("asg_1").update({
-      status: "PENDING_QC",
-      workNotes: "Buffing selesai bersih",
-      photoCount: 2,
-      updatedAt: pastDate(2000),
-    })
-  );
-
-  // Technician CANNOT self-approve directly to APPROVED
+  // Technician cannot self-edit role afterwards
   await assertFails(
-    techADb.collection("work_assignments").doc("asg_1").update({
-      status: "APPROVED",
+    t1Db.collection("workshop_members").doc(TECH1_UID).update({
+      role: "OWNER",
       updatedAt: pastDate(1000),
     })
   );
 });
 
-test("QC Inspection: enforces anti-self-approval and immutability", async () => {
-  const now = pastDate();
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+// =========================================================================
+// 3. DEACTIVATED ACCOUNT IMMEDIATE REVOCATION & OWNER IMMUTABILITY
+// =========================================================================
 
-  // Self-approval (inspectorId == technicianId) MUST FAIL
-  await assertFails(
-    ownerDb.collection("qc_inspections").doc("qc_self").set({
-      ownerUid: OWNER_UID,
-      memberUids: [OWNER_UID],
-      assignmentId: "asg_1",
-      shoeId: "shoe_1",
-      shoeCode: "RS-0001-A",
-      serviceName: "Reglue",
-      stageName: "Buffing",
-      technicianId: "tech_1",
-      technicianName: "Budi",
-      inspectorId: "tech_1",
-      inspectorUid: OWNER_UID,
-      inspectorName: "Budi",
-      result: "APPROVED",
-      notes: "Self approve attempt",
-      createdAt: now,
-    })
-  );
+test("Deactivated account immediately loses all read/write access", async () => {
+  await seedSixAccountRoster();
+  const oDb = ownerDb();
+  const t1Db = tech1Db();
 
-  // Distinct inspectorId != technicianId SUCCEEDS
+  // Active tech can read orders with scoped query
   await assertSucceeds(
-    ownerDb.collection("qc_inspections").doc("qc_valid").set({
-      ownerUid: OWNER_UID,
-      memberUids: [OWNER_UID],
-      assignmentId: "asg_1",
-      shoeId: "shoe_1",
-      shoeCode: "RS-0001-A",
-      serviceName: "Reglue",
-      stageName: "Buffing",
-      technicianId: "tech_1",
-      technicianName: "Budi",
-      inspectorId: "inspector_owner",
-      inspectorUid: OWNER_UID,
-      inspectorName: "Owner QC",
-      result: "APPROVED",
-      notes: "Permukaan halus dan rata",
-      createdAt: now,
+    t1Db.collection("orders").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+
+  // Owner deactivates Tech 1
+  await assertSucceeds(
+    oDb.collection("workshop_members").doc(TECH1_UID).update({
+      active: false,
+      updatedAt: pastDate(1000),
     })
   );
 
-  // QC inspection is immutable
+  // Tech 1 can still read own member doc (so UI shows deactivated screen),
+  // but immediately loses access to ALL workshop collections!
+  await assertSucceeds(t1Db.collection("workshop_members").doc(TECH1_UID).get());
   await assertFails(
-    ownerDb.collection("qc_inspections").doc("qc_valid").update({ notes: "Tampered" })
+    t1Db.collection("orders").where("workshopId", "==", WORKSHOP_ID).get()
   );
-  await assertFails(ownerDb.collection("qc_inspections").doc("qc_valid").delete());
+  await assertFails(
+    t1Db.collection("work_assignments").where("workshopId", "==", WORKSHOP_ID).get()
+  );
 });
 
-test("Earnings & Payroll: technician isolation and immutability against deletion", async () => {
-  const now = pastDate();
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
-  const techADb = testEnv.authenticatedContext(TECH_A_UID).firestore();
-  const techBDb = testEnv.authenticatedContext(TECH_B_UID).firestore();
+test("Admin cannot delete or demote Owner or alter Owner-only financial center", async () => {
+  await seedSixAccountRoster();
+  const aDb = adminDb();
+  const oDb = ownerDb();
+  const ts = pastDate();
 
-  // Owner creates earning for Tech A
-  await assertSucceeds(
-    ownerDb.collection("technician_earnings").doc("earn_1").set({
-      ownerUid: OWNER_UID,
-      technicianId: "tech_a",
-      technicianUid: TECH_A_UID,
-      technicianName: "Budi",
-      assignmentId: "asg_1",
-      shoeId: "shoe_1",
-      shoeCode: "RS-0001-A",
-      serviceName: "Reglue",
-      stageName: "Buffing",
-      amountRp: 10000,
-      periodMonth: "2026-11",
-      paidStatus: "UNPAID",
-      earnedAtMillis: Date.now() - 1000,
-      createdAt: now,
+  // Admin cannot delete/update Owner member doc
+  await assertFails(aDb.collection("workshop_members").doc(OWNER_UID).delete());
+  await assertFails(
+    aDb.collection("workshop_members").doc(OWNER_UID).update({
+      role: "TECHNICIAN",
+      active: false,
+      updatedAt: pastDate(1000),
     })
   );
 
-  // Tech A can query own earnings; Tech B CANNOT read Tech A's earnings
-  await assertSucceeds(
-    techADb.collection("technician_earnings").where("technicianUid", "==", TECH_A_UID).get()
-  );
-  await assertFails(techBDb.collection("technician_earnings").doc("earn_1").get());
+  // Admin cannot create invites
   await assertFails(
-    techBDb.collection("technician_earnings").where("technicianUid", "==", TECH_A_UID).get()
-  );
-
-  // Earnings cannot be deleted even by owner; amountRp cannot be mutated
-  await assertFails(ownerDb.collection("technician_earnings").doc("earn_1").delete());
-  await assertFails(
-    ownerDb.collection("technician_earnings").doc("earn_1").update({ amountRp: 50000 })
-  );
-
-  // Owner creates payroll; Tech A reads own payroll; Tech B blocked
-  await assertSucceeds(
-    ownerDb.collection("payrolls").doc("pay_2026_11_tech_a").set({
-      ownerUid: OWNER_UID,
-      technicianId: "tech_a",
-      technicianUid: TECH_A_UID,
-      technicianName: "Budi",
-      periodMonth: "2026-11",
-      stageCount: 1,
-      grossEarningsRp: 10000,
-      adjustmentTotalRp: 0,
-      totalPaidRp: 0,
-      outstandingRp: 10000,
-      status: "DRAFT",
-      createdAt: now,
-      updatedAt: now,
+    aDb.collection("workshop_invites").doc("new_invite").set({
+      workshopId: WORKSHOP_ID,
+      email: "x@y.com",
+      displayName: "Rogue",
+      role: "ADMIN",
+      slotCode: "ADMIN",
+      active: true,
+      createdByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 
+  // Owner can write OPEX; Admin & Technician CANNOT read or write OPEX
   await assertSucceeds(
-    techADb.collection("payrolls").where("technicianUid", "==", TECH_A_UID).get()
+    oDb.collection("owner_operating_expenses").doc("opex_1").set({
+      workshopId: WORKSHOP_ID,
+      expenseDateMillis: Date.now() - 5000,
+      categoryCode: "RENT_UTILITIES",
+      categoryName: "Sewa & Utilitas",
+      title: "Listrik Workshop",
+      amountRp: 450000,
+      paymentMethod: "Transfer Bank",
+      status: "APPROVED",
+      createdByUid: OWNER_UID,
+      createdByName: "Owner ReShoes",
+      createdAt: ts,
+      updatedAt: ts,
+    })
   );
-  await assertFails(techBDb.collection("payrolls").doc("pay_2026_11_tech_a").get());
-  await assertFails(ownerDb.collection("payrolls").doc("pay_2026_11_tech_a").delete());
+
+  await assertFails(
+    aDb.collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    tech1Db().collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertSucceeds(
+    oDb.collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
 });
 
-test("Service templates and archive batches restricted to workshop owner", async () => {
-  const now = pastDate();
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
-  const techADb = testEnv.authenticatedContext(TECH_A_UID).firestore();
+// =========================================================================
+// 4. POS ORDER CREATION, QUERY ALIGNMENT & TECHNICIAN WORKFLOW ISOLATION
+// =========================================================================
 
-  const templatePayload = {
-    ownerUid: OWNER_UID,
-    memberUids: [OWNER_UID, TECH_A_UID],
-    code: "REGLUE",
-    name: "Reglue",
-    description: "Perekatan ulang sol sepatu",
-    version: 1,
-    active: true,
-    stages: [
-      {
-        stageCode: "BUFFING",
-        name: "Buffing",
-        description: "Menghilangkan lem lama",
-        orderIndex: 0,
-        tariffRp: 10000,
-        estimatedMinutes: 30,
-        requiredSkill: "REGLUE",
-        requirePhotoBefore: true,
-        requirePhotoProcess: false,
-        requirePhotoAfter: true,
-        requireQc: true,
-        active: true,
-      },
-    ],
-    createdAt: now,
-    updatedAt: now,
-  };
+test("Admin creates order & increments orderSequence; Technician claims own task & cannot touch other tech's task", async () => {
+  await seedSixAccountRoster();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const t2Db = tech2Db();
+  const ts = pastDate();
 
+  // Admin increments orderSequence +1 (allowed), cannot alter shopName (denied)
   await assertSucceeds(
-    ownerDb.collection("service_templates").doc("tpl_reglue").set(templatePayload)
-  );
-  // Tech A can read service templates via memberUids query, cannot edit tariffs
-  await assertSucceeds(
-    techADb.collection("service_templates").where("memberUids", "array-contains", TECH_A_UID).get()
+    aDb.collection("system_settings").doc("settings_default").update({
+      orderSequence: 11,
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
   );
   await assertFails(
-    techADb.collection("service_templates").doc("tpl_reglue").update({
-      name: "Hacked Reglue",
+    aDb.collection("system_settings").doc("settings_default").update({
+      shopName: "Hacked Shop",
+      updatedByUid: ADMIN_UID,
       updatedAt: pastDate(500),
     })
   );
 
-  // Archive batch: owner only, never deletable
+  // Admin creates order & waiting assignment
   await assertSucceeds(
-    ownerDb.collection("archive_batches").doc("arc_2026_11_12").set({
-      ownerUid: OWNER_UID,
-      periodLabel: "Nov–Des 2026",
-      startMonth: "2026-11",
-      endMonth: "2026-12",
-      orderCount: 2,
-      shoeCount: 3,
-      assignmentCount: 9,
-      photoCount: 6,
-      totalEarningsRp: 90000,
-      totalPaidRp: 90000,
-      payrollClear: true,
-      qcClear: true,
-      integrityHash: "sha256_abc12345",
-      status: "GENERATED",
-      createdAt: now,
-      updatedAt: now,
+    aDb.collection("orders").doc("ord_001").set({
+      workshopId: WORKSHOP_ID,
+      orderNumber: "RS-0011",
+      customerName: "Raka",
+      customerPhone: "08123456789",
+      status: "OPEN",
+      totalShoes: 1,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      totalBillRp: 75000,
+      amountPaidRp: 75000,
+      paymentStatus: "PAID",
+      createdByUid: ADMIN_UID,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
-  await assertFails(techADb.collection("archive_batches").doc("arc_2026_11_12").get());
-  await assertFails(ownerDb.collection("archive_batches").doc("arc_2026_11_12").delete());
+
+  await assertSucceeds(
+    aDb.collection("work_assignments").doc("asg_001").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_001",
+      orderNumber: "RS-0011",
+      shoeId: "shoe_001",
+      shoeCode: "RS-0011-A",
+      serviceCode: "DEEP_CLEAN",
+      serviceName: "Deep Clean",
+      stageCode: "WET_CLEANING",
+      stageName: "Wet Cleaning",
+      stageOrder: 0,
+      requiredSkill: "DEEP_CLEAN",
+      estimatedMinutes: 25,
+      wageSnapshotRp: 5000,
+      requireQc: true,
+      requirePhotoBefore: true,
+      requirePhotoProcess: false,
+      requirePhotoAfter: true,
+      status: "WAITING",
+      reworkCount: 0,
+      photoCount: 0,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Technician CANNOT edit order billing or create orders
+  await assertFails(
+    t1Db.collection("orders").doc("ord_001").update({
+      totalBillRp: 1000,
+      updatedByUid: TECH1_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Tech 1 claims WAITING task
+  await assertSucceeds(
+    t1Db.collection("work_assignments").doc("asg_001").update({
+      status: "CLAIMED",
+      technicianId: "tech_01",
+      technicianName: "Andi",
+      assignedToUid: TECH1_UID,
+      updatedByUid: TECH1_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Tech 2 CANNOT hijack or update Tech 1's claimed task
+  await assertFails(
+    t2Db.collection("work_assignments").doc("asg_001").update({
+      status: "IN_PROGRESS",
+      updatedByUid: TECH2_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Tech 1 CANNOT self-approve task to APPROVED (only Owner/Admin QC can)
+  await assertFails(
+    t1Db.collection("work_assignments").doc("asg_001").update({
+      status: "APPROVED",
+      updatedByUid: TECH1_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Tech 1 starts and submits to PENDING_QC
+  await assertSucceeds(
+    t1Db.collection("work_assignments").doc("asg_001").update({
+      status: "IN_PROGRESS",
+      startedAtMillis: Date.now() - 2000,
+      updatedByUid: TECH1_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    t1Db.collection("work_assignments").doc("asg_001").update({
+      status: "PENDING_QC",
+      workNotes: "Sudah bersih dan rapi",
+      completedAtMillis: Date.now() - 1000,
+      updatedByUid: TECH1_UID,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Unfiltered query on top-level orders must FAIL; workshopId-filtered query SUCCEEDS
+  await assertFails(aDb.collection("orders").get());
+  await assertSucceeds(
+    aDb.collection("orders").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+});
+
+// =========================================================================
+// 5. EARNINGS ISOLATION, IMMUTABLE AUDIT LOGS & SHADOW/TIMESTAMP GUARDS
+// =========================================================================
+
+test("Technician reads ONLY own earnings; Audit logs are strictly immutable; future timestamp rejected", async () => {
+  await seedSixAccountRoster();
+  const aDb = adminDb();
+  const oDb = ownerDb();
+  const t1Db = tech1Db();
+  const t2Db = tech2Db();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aDb.collection("technician_earnings").doc("earn_001").set({
+      workshopId: WORKSHOP_ID,
+      technicianId: "tech_01",
+      technicianName: "Andi",
+      assignmentId: "asg_001",
+      shoeId: "shoe_001",
+      shoeCode: "RS-0011-A",
+      serviceName: "Deep Clean",
+      stageName: "Wet Cleaning",
+      amountRp: 5000,
+      periodMonth: "2026-11",
+      paidStatus: "UNPAID",
+      earnedAtMillis: Date.now() - 3000,
+      createdAt: ts,
+    })
+  );
+
+  // Tech 1 can list OWN earnings; Tech 2 cannot read Tech 1's earnings
+  await assertSucceeds(
+    t1Db
+      .collection("technician_earnings")
+      .where("workshopId", "==", WORKSHOP_ID)
+      .where("technicianId", "==", "tech_01")
+      .get()
+  );
+  await assertFails(
+    t2Db.collection("technician_earnings").doc("earn_001").get()
+  );
+  await assertFails(
+    t2Db
+      .collection("technician_earnings")
+      .where("workshopId", "==", WORKSHOP_ID)
+      .get()
+  );
+
+  // Audit log create succeeds; update & delete strictly fail even for Owner
+  await assertSucceeds(
+    t1Db.collection("audit_logs").doc("aud_001").set({
+      workshopId: WORKSHOP_ID,
+      actorUid: TECH1_UID,
+      actorName: "Andi",
+      actorRole: "TECHNICIAN",
+      action: "STAGE_STARTED",
+      entityType: "work_assignments",
+      entityId: "asg_001",
+      details: "Memulai tahap Wet Cleaning",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    oDb.collection("audit_logs").doc("aud_001").update({ details: "Tampered" })
+  );
+  await assertFails(oDb.collection("audit_logs").doc("aud_001").delete());
+
+  // Future timestamp & shadow ghost field rejected
+  await assertFails(
+    oDb.collection("audit_logs").doc("aud_future").set({
+      workshopId: WORKSHOP_ID,
+      actorUid: OWNER_UID,
+      actorName: "Owner",
+      actorRole: "OWNER",
+      action: "TEST",
+      entityType: "orders",
+      entityId: "ord_1",
+      details: "Future ts",
+      createdAt: futureDate(),
+    })
+  );
+  await assertFails(
+    oDb.collection("audit_logs").doc("aud_ghost").set({
+      workshopId: WORKSHOP_ID,
+      actorUid: OWNER_UID,
+      actorName: "Owner",
+      actorRole: "OWNER",
+      action: "TEST",
+      entityType: "orders",
+      entityId: "ord_1",
+      details: "Ghost field",
+      ghostAdminOverride: true,
+      createdAt: ts,
+    })
+  );
 });

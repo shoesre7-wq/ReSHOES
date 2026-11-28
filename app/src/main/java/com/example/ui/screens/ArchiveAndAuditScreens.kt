@@ -501,7 +501,17 @@ fun ArchiveScreen(
 fun AuditAndProfileScreen(
     uiState: ReShoesUiState,
     onUpdateSettings: (String, Long, Long) -> Unit,
-    onChangeAccountPin: (targetAccountId: String, currentPinIfSelf: String?, newPin: String, onSuccess: () -> Unit) -> Unit,
+    onInviteAccount: (
+        email: String,
+        displayName: String,
+        role: AppRole,
+        slotCode: String,
+        linkedTechnicianId: String?,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onToggleMemberActive: (com.example.data.remote.WorkshopMember, Boolean) -> Unit,
+    onDeleteInvite: (com.example.data.remote.WorkshopInvite) -> Unit,
+    onDeleteMember: (com.example.data.remote.WorkshopMember) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit,
     showBackButton: Boolean = true,
@@ -520,17 +530,13 @@ fun AuditAndProfileScreen(
     var cycleMonths by remember(settings?.biMonthlyCycleMonths) {
         mutableStateOf((settings?.biMonthlyCycleMonths ?: 2L).toString())
     }
-    var pinDialogTarget by remember { mutableStateOf<PinAccount?>(null) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var memberToDelete by remember { mutableStateOf<com.example.data.remote.WorkshopMember?>(null) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
-    val manageablePinAccounts = remember(uiState.pinAccounts, loggedIn) {
-        when (loggedIn?.appRole) {
-            AppRole.OWNER -> uiState.pinAccounts
-            AppRole.ADMIN -> uiState.pinAccounts.filter {
-                it.id == loggedIn.id || it.appRole == AppRole.TECHNICIAN
-            }
-            else -> uiState.pinAccounts.filter { it.id == loggedIn?.id }
-        }
+    val activeMemberCount = uiState.workshopMembers.count { it.active }
+    val pendingInvites = remember(uiState.workshopInvites) {
+        uiState.workshopInvites.filter { it.active && it.claimedByUid.isNullOrBlank() }
     }
 
     Column(
@@ -539,9 +545,9 @@ fun AuditAndProfileScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = if (uiState.isManager) "Akun, PIN & Audit Log" else "Akun & Ubah PIN",
-            subtitle = if (uiState.isManager) "Pengaturan PIN Owner, Admin, 6 Teknisi & jejak aktivitas"
-            else "Kelola PIN pribadi dan ganti sesi akun",
+            title = if (uiState.isOwner) "Akun (6 Slot) & Audit Log" else if (uiState.isAdmin) "Akun & Audit Log" else "Akun & Sinkronisasi",
+            subtitle = if (uiState.isOwner) "Kelola 1 Owner, 1 Admin, 4 Teknisi & pantau jejak aktivitas"
+            else "Identitas Google, status sinkronisasi real-time & sesi akun",
             onBack = if (showBackButton) onBack else null,
             modifier = Modifier.testTag("audit_back_button")
         )
@@ -551,7 +557,7 @@ fun AuditAndProfileScreen(
             contentPadding = PaddingValues(AppSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
         ) {
-            // Active Session Card
+            // Active Cloud Session Card
             item {
                 ReShoesCard(
                     containerColor = AppColors.SurfacePrimary,
@@ -584,9 +590,14 @@ fun AuditAndProfileScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Kode Akun: ${loggedIn?.accountCode ?: "-"} • Login PIN Lokal",
-                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    text = uiState.currentUserEmail.ifBlank { loggedIn?.accountCode ?: "-" },
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = AppColors.TextSecondary
+                                )
+                                Text(
+                                    text = "Slot: ${loggedIn?.accountCode ?: "-"} • ${if (uiState.cloudSyncState.isOnline) "ONLINE" else "OFFLINE"} • ${uiState.cloudSyncState.stage.labelId}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = if (uiState.cloudSyncState.isOnline) AppColors.Success else AppColors.Warning
                                 )
                             }
                             StatusBadge(
@@ -601,7 +612,7 @@ fun AuditAndProfileScreen(
                         )
 
                         DestructiveButton(
-                            text = "Ganti Akun / Kunci Layar",
+                            text = "Keluar Akun Google",
                             icon = Icons.AutoMirrored.Outlined.Logout,
                             onClick = { showSignOutConfirm = true },
                             modifier = Modifier
@@ -612,85 +623,162 @@ fun AuditAndProfileScreen(
                 }
             }
 
-            // PIN Management Card
-            item {
-                ReShoesCard(
-                    containerColor = AppColors.SurfacePrimary,
-                    borderColor = AppColors.BorderDefault,
-                    contentPadding = PaddingValues(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Key,
-                                contentDescription = null,
-                                tint = AppColors.PrimaryHover,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (uiState.isOwner) "Kelola PIN Semua Akun (${manageablePinAccounts.size})"
-                                    else if (uiState.isAdmin) "Kelola PIN Admin & Tim Teknisi"
-                                    else "PIN Pribadi Saya",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AppColors.TextPrimary
-                                )
-                                Text(
-                                    text = "Setiap akun memiliki PIN 6 digit tersendiri terenkripsi PBKDF2.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppColors.TextSecondary
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            thickness = AppComponentSize.BorderHairline,
-                            color = AppColors.DividerSubtle
-                        )
-
-                        manageablePinAccounts.forEachIndexed { idx, acc ->
-                            val isSelf = acc.id == loggedIn?.id
+            // Owner-Only 6-Account Workshop Access Management Card
+            if (uiState.isOwner) {
+                item {
+                    ReShoesCard(
+                        containerColor = AppColors.SurfacePrimary,
+                        borderColor = AppColors.BorderDefault,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Key,
+                                    contentDescription = null,
+                                    tint = AppColors.PrimaryHover,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${acc.displayName}${if (isSelf) " (Anda)" else ""}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = AppColors.TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        StatusBadge(
-                                            status = if (acc.isDefaultPin) "IN_PROGRESS" else "APPROVED",
-                                            labelOverride = if (acc.isDefaultPin) "PIN Awal" else "Kustom"
-                                        )
-                                    }
                                     Text(
-                                        text = "${acc.accountCode} • ${acc.appRole.labelId}",
-                                        style = MaterialTheme.typography.labelSmall.tabular(),
-                                        color = AppColors.TextMuted
+                                        text = "Kelola 6 Akun Workshop ($activeMemberCount/6 Aktif)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AppColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Kuota tetap: 1 Owner • 1 Admin • 4 Teknisi terhubung ke database pusat.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary
                                     )
                                 }
-                                SecondaryButton(
-                                    text = if (isSelf) "Ubah" else "Reset",
-                                    icon = Icons.Outlined.LockReset,
-                                    onClick = { pinDialogTarget = acc },
-                                    modifier = Modifier.testTag("change_pin_${acc.id}")
-                                )
                             }
-                            if (idx < manageablePinAccounts.lastIndex) {
+
+                            PrimaryButton(
+                                text = "Undang Akun Google Baru",
+                                icon = Icons.Outlined.Security,
+                                onClick = { showInviteDialog = true },
+                                enabled = (activeMemberCount + pendingInvites.size) < com.example.data.remote.WorkshopCloudConstants.MAX_ACTIVE_ACCOUNTS,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("invite_account_button")
+                            )
+
+                            HorizontalDivider(
+                                thickness = AppComponentSize.BorderHairline,
+                                color = AppColors.DividerSubtle
+                            )
+
+                            Text(
+                                text = "Akun Terdaftar (${uiState.workshopMembers.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AppColors.TextSecondary
+                            )
+
+                            uiState.workshopMembers.forEachIndexed { idx, member ->
+                                val isOwnerAccount = member.appRole == AppRole.OWNER
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = member.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = AppColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            StatusBadge(
+                                                status = if (member.active) "APPROVED" else "REWORK",
+                                                labelOverride = if (member.active) "Aktif" else "Nonaktif"
+                                            )
+                                        }
+                                        Text(
+                                            text = "${member.email} • ${member.slotCode} (${member.appRole.labelId})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AppColors.TextMuted
+                                        )
+                                        if (!member.linkedTechnicianId.isNullOrBlank()) {
+                                            Text(
+                                                text = "Profil Teknisi: ${member.linkedTechnicianId}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AppColors.PrimaryHover
+                                            )
+                                        }
+                                    }
+                                    if (!isOwnerAccount) {
+                                        androidx.compose.material3.Switch(
+                                            checked = member.active,
+                                            onCheckedChange = { checked ->
+                                                onToggleMemberActive(member, checked)
+                                            },
+                                            modifier = Modifier.testTag("toggle_member_${member.uid}")
+                                        )
+                                        TextButton(
+                                            onClick = { memberToDelete = member },
+                                            modifier = Modifier.testTag("delete_member_${member.uid}")
+                                        ) {
+                                            Text("Hapus", color = AppColors.Error, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else {
+                                        StatusBadge(status = "APPROVED", labelOverride = "Utama")
+                                    }
+                                }
+                                if (idx < uiState.workshopMembers.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = AppComponentSize.BorderHairline,
+                                        color = AppColors.DividerSubtle
+                                    )
+                                }
+                            }
+
+                            if (pendingInvites.isNotEmpty()) {
                                 HorizontalDivider(
                                     thickness = AppComponentSize.BorderHairline,
                                     color = AppColors.DividerSubtle
                                 )
+                                Text(
+                                    text = "Undangan Menunggu Login (${pendingInvites.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AppColors.Warning
+                                )
+                                pendingInvites.forEach { invite ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${invite.displayName} (${invite.slotCode})",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = AppColors.TextPrimary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${invite.email} • ${invite.appRole.labelId}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AppColors.TextMuted
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onDeleteInvite(invite) },
+                                            modifier = Modifier.testTag("cancel_invite_${invite.id}")
+                                        ) {
+                                            Text("Cabut", color = AppColors.Error, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -763,7 +851,7 @@ fun AuditAndProfileScreen(
                 item {
                     SectionHeader(
                         title = "Audit Log Permanen (${uiState.auditLogs.size})",
-                        subtitle = "Riwayat aktivitas keamanan & operasional"
+                        subtitle = "Riwayat aktivitas keamanan & operasional terpusat"
                     )
                 }
 
@@ -771,7 +859,7 @@ fun AuditAndProfileScreen(
                     item {
                         EmptyStateCard(
                             title = "Belum Ada Catatan Audit",
-                            subtitle = "Setiap login PIN, perubahan order, klaim tugas, QC, payroll, dan arsip tercatat otomatis di sini.",
+                            subtitle = "Setiap pengelolaan akun, perubahan order, klaim tugas, QC, payroll, dan arsip tercatat permanen di database pusat.",
                             icon = Icons.Outlined.History
                         )
                     }
@@ -825,15 +913,50 @@ fun AuditAndProfileScreen(
         }
     }
 
-    pinDialogTarget?.let { target ->
-        val isSelf = target.id == loggedIn?.id
-        ChangePinDialog(
-            target = target,
-            requireCurrentPin = isSelf,
-            onDismiss = { pinDialogTarget = null },
-            onSubmit = { currentPin, newPin ->
-                onChangeAccountPin(target.id, currentPin, newPin) {
-                    pinDialogTarget = null
+    if (showInviteDialog) {
+        InviteWorkshopAccountDialog(
+            technicians = uiState.technicians,
+            onDismiss = { showInviteDialog = false },
+            onSubmit = { email, displayName, role, slotCode, linkedTechId ->
+                onInviteAccount(email, displayName, role, slotCode, linkedTechId) {
+                    showInviteDialog = false
+                }
+            }
+        )
+    }
+
+    memberToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { memberToDelete = null },
+            containerColor = AppColors.ModalBackground,
+            shape = RoundedCornerShape(AppRadius.Modal),
+            title = {
+                Text(
+                    text = "Hapus Akun dari Workshop?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AppColors.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Akses ${target.displayName} (${target.email}) akan dicabut permanen dan slot ${target.slotCode} dapat digunakan ulang. Riwayat kerja & audit log tetap tersimpan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                DestructiveButton(
+                    text = "Hapus Akses",
+                    onClick = {
+                        val m = target
+                        memberToDelete = null
+                        onDeleteMember(m)
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { memberToDelete = null }) {
+                    Text("Batal", color = AppColors.TextSecondary)
                 }
             }
         )
@@ -846,14 +969,14 @@ fun AuditAndProfileScreen(
             shape = RoundedCornerShape(AppRadius.Modal),
             title = {
                 Text(
-                    text = "Ganti Akun / Kunci Layar?",
+                    text = "Keluar dari Akun Google?",
                     style = MaterialTheme.typography.titleLarge,
                     color = AppColors.TextPrimary
                 )
             },
             text = {
                 Text(
-                    text = "Sesi akun ${uiState.currentUserName} akan ditutup dan kembali ke layar masuk PIN.",
+                    text = "Sesi ${uiState.currentUserName} (${uiState.currentUserEmail}) akan ditutup dan sinkronisasi real-time dihentikan sementara.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.TextSecondary
                 )
@@ -877,16 +1000,19 @@ fun AuditAndProfileScreen(
 }
 
 @Composable
-private fun ChangePinDialog(
-    target: PinAccount,
-    requireCurrentPin: Boolean,
+private fun InviteWorkshopAccountDialog(
+    technicians: List<com.example.data.Technician>,
     onDismiss: () -> Unit,
-    onSubmit: (currentPin: String?, newPin: String) -> Unit
+    onSubmit: (email: String, displayName: String, role: AppRole, slotCode: String, linkedTechId: String?) -> Unit
 ) {
-    var currentPin by remember { mutableStateOf("") }
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(AppRole.TECHNICIAN) }
+    var selectedSlot by remember { mutableStateOf("TEK-01") }
+    var selectedTechId by remember(technicians) { mutableStateOf(technicians.firstOrNull()?.id ?: "tech_01") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val techSlots = listOf("TEK-01", "TEK-02", "TEK-03", "TEK-04")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -894,7 +1020,7 @@ private fun ChangePinDialog(
         shape = RoundedCornerShape(AppRadius.Modal),
         title = {
             Text(
-                text = if (requireCurrentPin) "Ubah PIN Anda" else "Reset PIN — ${target.displayName}",
+                text = "Undang Akun Google (Slot 6 Akun)",
                 style = MaterialTheme.typography.titleLarge,
                 color = AppColors.TextPrimary
             )
@@ -902,66 +1028,72 @@ private fun ChangePinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Masukkan 6 digit angka untuk PIN baru akun ${target.accountCode} (${target.appRole.labelId}).",
+                    text = "Masukkan alamat email Google Admin atau Teknisi. Saat mereka login dengan email tersebut, akses otomatis aktif sesuai role.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AppColors.TextSecondary
                 )
-                if (requireCurrentPin) {
-                    OutlinedTextField(
-                        value = currentPin,
-                        onValueChange = {
-                            if (it.length <= 6 && it.all(Char::isDigit)) {
-                                currentPin = it
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it; errorMsg = null },
+                    label = { Text("Email Google (contoh: staff@gmail.com)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("invite_email_input")
+                )
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it; errorMsg = null },
+                    label = { Text("Nama Tampilan") },
+                    singleLine = true,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("invite_name_input")
+                )
+                Text("Pilih Role", style = MaterialTheme.typography.labelMedium, color = AppColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(AppRole.ADMIN, AppRole.TECHNICIAN).forEach { role ->
+                        val chosen = selectedRole == role
+                        androidx.compose.material3.FilterChip(
+                            selected = chosen,
+                            onClick = {
+                                selectedRole = role
+                                selectedSlot = if (role == AppRole.ADMIN) "ADMIN" else "TEK-01"
                                 errorMsg = null
-                            }
-                        },
-                        label = { Text("PIN Lama (6 digit)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        colors = reShoesInputColors(),
-                        shape = RoundedCornerShape(AppRadius.Lg),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("pin_dialog_current_input")
-                    )
+                            },
+                            label = { Text(role.labelId) }
+                        )
+                    }
                 }
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = {
-                        if (it.length <= 6 && it.all(Char::isDigit)) {
-                            newPin = it
-                            errorMsg = null
+                if (selectedRole == AppRole.TECHNICIAN) {
+                    Text("Slot Teknisi (1-4)", style = MaterialTheme.typography.labelMedium, color = AppColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        techSlots.forEach { slot ->
+                            androidx.compose.material3.FilterChip(
+                                selected = selectedSlot == slot,
+                                onClick = { selectedSlot = slot },
+                                label = { Text(slot, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
-                    },
-                    label = { Text("PIN Baru (6 digit)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    colors = reShoesInputColors(),
-                    shape = RoundedCornerShape(AppRadius.Lg),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pin_dialog_new_input")
-                )
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = {
-                        if (it.length <= 6 && it.all(Char::isDigit)) {
-                            confirmPin = it
-                            errorMsg = null
+                    }
+                    if (technicians.isNotEmpty()) {
+                        Text("Hubungkan Profil Teknisi", style = MaterialTheme.typography.labelMedium, color = AppColors.TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            technicians.take(4).forEach { tech ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = selectedTechId == tech.id,
+                                    onClick = { selectedTechId = tech.id },
+                                    label = { Text(tech.name.take(12), style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
                         }
-                    },
-                    label = { Text("Konfirmasi PIN Baru") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    colors = reShoesInputColors(),
-                    shape = RoundedCornerShape(AppRadius.Lg),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pin_dialog_confirm_input")
-                )
+                    }
+                }
                 if (errorMsg != null) {
                     Text(
                         text = errorMsg ?: "",
@@ -973,23 +1105,26 @@ private fun ChangePinDialog(
         },
         confirmButton = {
             PrimaryButton(
-                text = "Simpan PIN",
+                text = "Buat Undangan",
                 onClick = {
-                    if (requireCurrentPin && currentPin.length != 6) {
-                        errorMsg = "PIN lama wajib 6 digit angka."
+                    val cleanEmail = email.trim()
+                    if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                        errorMsg = "Email Google tidak valid."
                         return@PrimaryButton
                     }
-                    if (newPin.length != 6) {
-                        errorMsg = "PIN baru wajib 6 digit angka."
+                    if (displayName.isBlank()) {
+                        errorMsg = "Nama tampilan wajib diisi."
                         return@PrimaryButton
                     }
-                    if (newPin != confirmPin) {
-                        errorMsg = "Konfirmasi PIN baru tidak cocok."
-                        return@PrimaryButton
-                    }
-                    onSubmit(if (requireCurrentPin) currentPin else null, newPin)
+                    onSubmit(
+                        cleanEmail,
+                        displayName.trim(),
+                        selectedRole,
+                        selectedSlot,
+                        if (selectedRole == AppRole.TECHNICIAN) selectedTechId else null
+                    )
                 },
-                modifier = Modifier.testTag("pin_dialog_submit_button")
+                modifier = Modifier.testTag("invite_submit_button")
             )
         },
         dismissButton = {

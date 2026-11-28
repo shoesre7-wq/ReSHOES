@@ -263,4 +263,11 @@ interface PosOperationsDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStageProgressHistory(item: StageProgressHistoryEntity)
+
+    // --- Cloud Mirror Sync Helpers ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWhatsAppMessageLogs(items: List<WhatsAppMessageLogEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStageProgressHistoryList(items: List<StageProgressHistoryEntity>)
 }

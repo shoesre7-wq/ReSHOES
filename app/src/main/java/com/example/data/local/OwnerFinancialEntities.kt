@@ -235,4 +235,23 @@ interface OwnerFinancialDao {
 
     @Query("DELETE FROM owner_other_financial_entries WHERE id = :id")
     suspend fun deleteOtherFinancialEntryById(id: String)
+
+    // --- Cloud Mirror Sync Helpers (Owner-only collections) ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOperatingExpenses(items: List<OwnerOperatingExpenseEntity>)
+
+    @Query("DELETE FROM owner_operating_expenses")
+    suspend fun clearOperatingExpensesCache()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFinancialSnapshots(items: List<FinancialPeriodSnapshotEntity>)
+
+    @Query("DELETE FROM financial_period_snapshots")
+    suspend fun clearFinancialSnapshotsCache()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOtherFinancialEntries(items: List<OwnerOtherFinancialEntryEntity>)
+
+    @Query("DELETE FROM owner_other_financial_entries")
+    suspend fun clearOtherFinancialEntriesCache()
 }

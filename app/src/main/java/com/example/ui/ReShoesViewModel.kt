@@ -48,13 +48,22 @@ import com.example.data.WhatsAppMessageLog
 import com.example.data.WhatsAppTemplate
 import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
+import com.example.data.remote.CloudMembershipState
+import com.example.data.remote.CloudSyncState
+import com.example.data.remote.FirestoreCentralRepository
+import com.example.data.remote.FirestoreManagementWrites
+import com.example.data.remote.FirestoreOperationalWrites
+import com.example.data.remote.SyncStage
+import com.example.data.remote.WorkshopInvite
+import com.example.data.remote.WorkshopMember
 import com.example.domain.AiNarrativeUiState
 import com.example.domain.FinancialCalculationEngine
 import com.example.domain.OwnerAiFinancialAnalyst
 import com.example.domain.OwnerFinancialAnalytics
 import com.example.util.Formatters
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -97,8 +106,14 @@ data class ReShoesUiState(
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
     val authErrorMessage: String? = null,
-    val failedPinAttempts: Int = 0,
-    val lockoutSecondsRemaining: Int = 0,
+    // Centralized Cloud Auth, RBAC & Real-Time Sync State
+    val cloudMembership: CloudMembershipState = CloudMembershipState.Loading,
+    val activeMember: WorkshopMember? = null,
+    val cloudSyncState: CloudSyncState = CloudSyncState(),
+    val workshopMembers: List<WorkshopMember> = emptyList(),
+    val workshopInvites: List<WorkshopInvite> = emptyList(),
+    val inFlightMutations: Set<String> = emptySet(),
+    // Compatible account projection so all existing UI screens work seamlessly
     val loggedInAccount: PinAccount? = null,
     val pinAccounts: List<PinAccount> = emptyList(),
     val settings: SystemSettings? = null,
@@ -138,6 +153,7 @@ data class ReShoesUiState(
 ) {
     val currentUserId: String get() = loggedInAccount?.id ?: ""
     val currentUserName: String get() = loggedInAccount?.displayName ?: "ReShoes User"
+    val currentUserEmail: String get() = activeMember?.email.orEmpty()
     val activeViewRole: AppRole get() = loggedInAccount?.appRole ?: AppRole.TECHNICIAN
     val isOwner: Boolean get() = activeViewRole == AppRole.OWNER
     val isAdmin: Boolean get() = activeViewRole == AppRole.ADMIN
@@ -233,6 +249,7 @@ data class ReShoesUiState(
             totalRp = list.sumOf { it.amountRp }
         )
     }
+
     fun computeOwnerAnalytics(): OwnerFinancialAnalytics? {
         if (!isOwner) return null
         return FinancialCalculationEngine.computeFullAnalytics(
@@ -251,14 +268,22 @@ data class ReShoesUiState(
 }
 
 class ReShoesViewModel(
-    private val repository: ReShoesRepository
+    private val repository: ReShoesRepository,
+    private val cloudRepo: FirestoreCentralRepository,
+    private val isOnlineFlow: Flow<Boolean>,
+    private val currentUser: FirebaseUser
 ) : ViewModel() {
 
     private val financeRepo = ReShoesFinanceRepository(repository)
     private val ownerFinanceRepo = OwnerFinancialRepository(repository)
     private val posOpsRepo = PosOperationsRepository(repository)
+    private val opsWrites = FirestoreOperationalWrites(cloudRepo)
+    private val mgmtWrites = FirestoreManagementWrites(cloudRepo, financeRepo)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
+
     private var aiAnalysisJob: Job? = null
+    private var membershipJob: Job? = null
+    private var ownerAccountJobs = mutableListOf<Job>()
 
     private val _uiState = MutableStateFlow(ReShoesUiState())
     val uiState: StateFlow<ReShoesUiState> = _uiState.asStateFlow()
@@ -267,42 +292,163 @@ class ReShoesViewModel(
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
 
     init {
-        bootstrapAndObserve()
+        bootstrapLocalCacheAndCloudSession()
     }
 
-    private fun bootstrapAndObserve() {
+    private fun bootstrapLocalCacheAndCloudSession() {
         viewModelScope.launch {
-            val initResult = repository.ensureWorkshopInitialized()
-            if (initResult.isFailure) {
-                _uiState.update {
-                    it.copy(
-                        isInitializing = false,
-                        errorMessage = initResult.exceptionOrNull()?.localizedMessage
-                            ?: "Gagal menginisialisasi database ReShoes"
+            // Seed local reference metadata (OPEX categories, default fallback templates) without dummy transactions
+            ownerFinanceRepo.ensureOwnerFinancialMasterInitialized()
+            posOpsRepo.ensureDefaultsSeeded()
+            startLocalRoomObservers()
+            observeConnectivity()
+            startMembershipWatcher()
+        }
+    }
+
+    private fun observeConnectivity() {
+        viewModelScope.launch {
+            isOnlineFlow.collect { online ->
+                _uiState.update { state ->
+                    val nextStage = if (!online) SyncStage.OFFLINE_CACHE else {
+                        if (state.cloudSyncState.stage == SyncStage.OFFLINE_CACHE) SyncStage.SYNCED
+                        else state.cloudSyncState.stage
+                    }
+                    state.copy(
+                        cloudSyncState = state.cloudSyncState.copy(
+                            isOnline = online,
+                            stage = nextStage
+                        )
                     )
                 }
             }
-            ownerFinanceRepo.ensureOwnerFinancialMasterInitialized()
-            posOpsRepo.ensureDefaultsSeeded()
-            startObservers()
         }
     }
 
-    private fun startObservers() {
-        observeFlow(repository.observePinAccounts()) { accounts ->
-            _uiState.update { state ->
-                val refreshedLoggedIn = state.loggedInAccount?.let { cur ->
-                    accounts.firstOrNull { it.id == cur.id }
+    fun startMembershipWatcher() {
+        membershipJob?.cancel()
+        detachOwnerAccountListeners()
+        membershipJob = viewModelScope.launch {
+            cloudRepo.resolveAndObserveMembership(currentUser).collect { membership ->
+                when (membership) {
+                    is CloudMembershipState.Loading -> {
+                        _uiState.update {
+                            it.copy(cloudMembership = membership, isInitializing = true)
+                        }
+                    }
+                    is CloudMembershipState.Active -> {
+                        val member = membership.member
+                        _uiState.update {
+                            it.copy(
+                                cloudMembership = membership,
+                                activeMember = member,
+                                loggedInAccount = member.toCompatAccount(),
+                                isInitializing = false,
+                                authErrorMessage = null
+                            )
+                        }
+                        cloudRepo.startRealtimeSync(
+                            member = member,
+                            scope = viewModelScope
+                        ) { stage, count, lastSynced, err ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    cloudSyncState = state.cloudSyncState.copy(
+                                        stage = if (!state.cloudSyncState.isOnline) SyncStage.OFFLINE_CACHE else stage,
+                                        activeListenersCount = count,
+                                        lastSyncedAtMillis = lastSynced ?: state.cloudSyncState.lastSyncedAtMillis,
+                                        lastError = err
+                                    )
+                                )
+                            }
+                        }
+                        if (member.appRole == AppRole.OWNER) {
+                            startOwnerAccountListeners(member.uid)
+                        } else {
+                            detachOwnerAccountListeners()
+                        }
+                    }
+                    is CloudMembershipState.Deactivated -> {
+                        cloudRepo.stopRealtimeSync()
+                        detachOwnerAccountListeners()
+                        _uiState.update {
+                            it.copy(
+                                cloudMembership = membership,
+                                activeMember = membership.member,
+                                loggedInAccount = null,
+                                isInitializing = false
+                            )
+                        }
+                    }
+                    is CloudMembershipState.Uninvited -> {
+                        cloudRepo.stopRealtimeSync()
+                        detachOwnerAccountListeners()
+                        _uiState.update {
+                            it.copy(
+                                cloudMembership = membership,
+                                activeMember = null,
+                                loggedInAccount = null,
+                                isInitializing = false
+                            )
+                        }
+                    }
+                    is CloudMembershipState.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                cloudMembership = membership,
+                                isInitializing = false,
+                                errorMessage = membership.message
+                            )
+                        }
+                    }
                 }
-                state.copy(
-                    pinAccounts = accounts,
-                    loggedInAccount = refreshedLoggedIn ?: state.loggedInAccount,
-                    isInitializing = false
-                )
             }
         }
+    }
+
+    private fun startOwnerAccountListeners(ownerUid: String) {
+        if (ownerAccountJobs.isNotEmpty()) return
+        ownerAccountJobs.add(
+            viewModelScope.launch {
+                cloudRepo.observeWorkshopMembers(ownerUid).collect { members ->
+                    _uiState.update { it.copy(workshopMembers = members) }
+                }
+            }
+        )
+        ownerAccountJobs.add(
+            viewModelScope.launch {
+                cloudRepo.observeWorkshopInvites(ownerUid).collect { invites ->
+                    _uiState.update { it.copy(workshopInvites = invites) }
+                }
+            }
+        )
+    }
+
+    private fun detachOwnerAccountListeners() {
+        ownerAccountJobs.forEach { it.cancel() }
+        ownerAccountJobs.clear()
+    }
+
+    /**
+     * Detaches all Firestore real-time snapshot listeners cleanly BEFORE FirebaseAuth.signOut()
+     * so no PERMISSION_DENIED errors race during sign-out.
+     */
+    fun detachCloudListeners() {
+        membershipJob?.cancel()
+        membershipJob = null
+        detachOwnerAccountListeners()
+        cloudRepo.stopRealtimeSync()
+        aiAnalysisJob?.cancel()
+    }
+
+    override fun onCleared() {
+        detachCloudListeners()
+        super.onCleared()
+    }
+
+    private fun startLocalRoomObservers() {
         observeFlow(repository.observeSystemSettings()) { settings ->
-            _uiState.update { it.copy(settings = settings, isInitializing = false) }
+            _uiState.update { it.copy(settings = settings) }
         }
         observeFlow(repository.observeTechnicians()) { list ->
             _uiState.update { it.copy(technicians = list) }
@@ -350,9 +496,7 @@ class ReShoesViewModel(
             _uiState.update { it.copy(operatingExpenses = list) }
         }
         observeFlow(ownerFinanceRepo.observeDefaultTarget()) { target ->
-            if (target != null) {
-                _uiState.update { it.copy(ownerFinancialTarget = target) }
-            }
+            if (target != null) _uiState.update { it.copy(ownerFinancialTarget = target) }
         }
         observeFlow(ownerFinanceRepo.observeSnapshots()) { list ->
             _uiState.update { it.copy(financialSnapshots = list) }
@@ -364,9 +508,7 @@ class ReShoesViewModel(
             _uiState.update { it.copy(orderPhotos = list) }
         }
         observeFlow(posOpsRepo.observePrinterReceiptSettings()) { cfg ->
-            if (cfg != null) {
-                _uiState.update { it.copy(printerReceiptSettings = cfg) }
-            }
+            if (cfg != null) _uiState.update { it.copy(printerReceiptSettings = cfg) }
         }
         observeFlow(posOpsRepo.observeWhatsAppTemplates()) { list ->
             _uiState.update { it.copy(whatsAppTemplates = list) }
@@ -379,115 +521,15 @@ class ReShoesViewModel(
         }
     }
 
-    private fun <T> observeFlow(
-        source: kotlinx.coroutines.flow.Flow<T>,
-        onValue: (T) -> Unit
-    ) {
+    private fun <T> observeFlow(source: Flow<T>, onValue: (T) -> Unit) {
         viewModelScope.launch {
             source
                 .catch { error ->
                     _uiState.update {
-                        it.copy(
-                            isInitializing = false,
-                            errorMessage = error.localizedMessage ?: "Gagal memuat data lokal"
-                        )
+                        it.copy(errorMessage = error.localizedMessage ?: "Gagal memuat cache lokal")
                     }
                 }
-                .collect { value ->
-                    onValue(value)
-                }
-        }
-    }
-
-    // --- PIN Login & Lockout ---
-    fun verifyPinLogin(accountId: String, rawPin: String) {
-        val current = _uiState.value
-        if (current.lockoutSecondsRemaining > 0) return
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, authErrorMessage = null) }
-            val result = repository.verifyAccountPin(accountId, rawPin)
-            result.onSuccess { account ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        loggedInAccount = account,
-                        authErrorMessage = null,
-                        failedPinAttempts = 0,
-                        lockoutSecondsRemaining = 0
-                    )
-                }
-                _snackbar.tryEmit("Selamat datang, ${account.displayName} (${account.appRole.labelId})")
-            }.onFailure { err ->
-                val nextAttempts = _uiState.value.failedPinAttempts + 1
-                if (nextAttempts >= 5) {
-                    _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            failedPinAttempts = nextAttempts,
-                            lockoutSecondsRemaining = 30,
-                            authErrorMessage = "Terlalu banyak percobaan gagal. Coba lagi dalam 30 detik."
-                        )
-                    }
-                    startLockoutCountdown()
-                } else {
-                    val remaining = 5 - nextAttempts
-                    _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            failedPinAttempts = nextAttempts,
-                            authErrorMessage = "${err.localizedMessage ?: "PIN salah"} (Sisa percobaan: $remaining)"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun startLockoutCountdown() {
-        viewModelScope.launch {
-            while (_uiState.value.lockoutSecondsRemaining > 0) {
-                delay(1000L)
-                _uiState.update { state ->
-                    val next = (state.lockoutSecondsRemaining - 1).coerceAtLeast(0)
-                    state.copy(
-                        lockoutSecondsRemaining = next,
-                        failedPinAttempts = if (next == 0) 0 else state.failedPinAttempts,
-                        authErrorMessage = if (next > 0) "Terlalu banyak percobaan gagal. Tunggu $next detik." else null
-                    )
-                }
-            }
-        }
-    }
-
-    fun clearAuthError() {
-        _uiState.update { it.copy(authErrorMessage = null) }
-    }
-
-    fun logout() {
-        _uiState.update {
-            it.copy(
-                loggedInAccount = null,
-                authErrorMessage = null,
-                errorMessage = null
-            )
-        }
-    }
-
-    fun changeAccountPin(
-        targetAccountId: String,
-        currentPinForSelf: String?,
-        newPin: String,
-        onSuccess: () -> Unit = {}
-    ) {
-        val actor = _uiState.value.loggedInAccount ?: return
-        launchAction(
-            successMsg = {
-                onSuccess()
-                "PIN akun berhasil diperbarui"
-            }
-        ) {
-            repository.changeAccountPin(actor, targetAccountId, currentPinForSelf, newPin)
+                .collect { value -> onValue(value) }
         }
     }
 
@@ -499,18 +541,33 @@ class ReShoesViewModel(
         _uiState.update { it.copy(selectedPayrollMonth = month) }
     }
 
-    private fun launchAction(
+    private fun launchCloudAction(
+        mutationKey: String,
         successMsg: (Any?) -> String? = { null },
         block: suspend () -> Result<Any?>
     ) {
+        if (mutationKey in _uiState.value.inFlightMutations) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    inFlightMutations = it.inFlightMutations + mutationKey
+                )
+            }
             val result = block()
-            _uiState.update { it.copy(isBusy = false) }
+            _uiState.update {
+                val remaining = it.inFlightMutations - mutationKey
+                it.copy(
+                    isBusy = remaining.isNotEmpty(),
+                    inFlightMutations = remaining
+                )
+            }
             result.onSuccess { data ->
                 successMsg(data)?.let { _snackbar.tryEmit(it) }
             }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Terjadi kesalahan saat memproses data"
+                val msg = err.localizedMessage ?: "Gagal menyimpan perubahan ke database pusat"
+                _uiState.update { it.copy(errorMessage = msg) }
                 _snackbar.tryEmit(msg)
             }
         }
@@ -519,11 +576,75 @@ class ReShoesViewModel(
     private fun requireActor(): PinAccount? {
         val acc = _uiState.value.loggedInAccount
         if (acc == null) {
-            _snackbar.tryEmit("Silakan masuk dengan PIN terlebih dahulu.")
+            _snackbar.tryEmit("Sesi akun aktif diperlukan untuk melakukan aksi ini.")
         }
         return acc
     }
 
+    // --- Owner 6-Account Management ---
+    fun inviteWorkshopAccount(
+        email: String,
+        displayName: String,
+        role: AppRole,
+        slotCode: String,
+        linkedTechnicianId: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        val owner = _uiState.value.activeMember ?: return
+        launchCloudAction(
+            mutationKey = "invite_${email.trim().lowercase()}",
+            successMsg = {
+                onSuccess()
+                "Undangan untuk ${email.trim()} berhasil dibuat. Minta pengguna masuk dengan akun Google tersebut."
+            }
+        ) {
+            cloudRepo.inviteWorkshopAccount(
+                actor = owner,
+                email = email,
+                displayName = displayName,
+                role = role,
+                slotCode = slotCode,
+                linkedTechnicianId = linkedTechnicianId,
+                currentMembers = _uiState.value.workshopMembers,
+                currentInvites = _uiState.value.workshopInvites
+            )
+        }
+    }
+
+    fun toggleWorkshopMemberActive(target: WorkshopMember, newActive: Boolean) {
+        val owner = _uiState.value.activeMember ?: return
+        launchCloudAction(
+            mutationKey = "toggle_member_${target.uid}",
+            successMsg = {
+                if (newActive) "Akun ${target.displayName} diaktifkan kembali"
+                else "Akun ${target.displayName} dinonaktifkan secara real-time"
+            }
+        ) {
+            cloudRepo.toggleMemberActive(owner, target, newActive, _uiState.value.workshopMembers)
+        }
+    }
+
+    fun deleteWorkshopInvite(invite: WorkshopInvite) {
+        val owner = _uiState.value.activeMember ?: return
+        launchCloudAction(
+            mutationKey = "del_invite_${invite.id}",
+            successMsg = { "Undangan ${invite.email} dicabut" }
+        ) {
+            cloudRepo.deleteWorkshopInvite(owner, invite)
+        }
+    }
+
+    fun deleteWorkshopMember(target: WorkshopMember) {
+        val owner = _uiState.value.activeMember ?: return
+        launchCloudAction(
+            mutationKey = "del_member_${target.uid}",
+            successMsg = { "Akun ${target.displayName} dihapus dari akses workshop" }
+        ) {
+            cloudRepo.deleteWorkshopMember(owner, target)
+        }
+    }
+
+    // --- POS Orders & Photos ---
     fun createOrder(
         customerName: String,
         customerPhone: String,
@@ -536,17 +657,18 @@ class ReShoesViewModel(
         onSuccess: (String) -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "create_order",
             successMsg = { num ->
                 val orderNum = (num as? String).orEmpty()
                 if (orderNum.isNotBlank()) {
                     _uiState.update { it.copy(recentlyCreatedOrderNumber = orderNum) }
                     onSuccess(orderNum)
                 }
-                "Order POS $orderNum berhasil dibuat beserta foto kondisi awal!"
+                "Order POS $orderNum tersimpan di database pusat!"
             }
         ) {
-            repository.createOrderWithShoes(
+            opsWrites.createOrderWithShoes(
                 actor = actor,
                 customerName = customerName,
                 customerPhone = customerPhone,
@@ -556,8 +678,7 @@ class ReShoesViewModel(
                 activeTemplates = _uiState.value.serviceTemplates,
                 billing = billing,
                 appContext = appContext,
-                initialPhotos = initialPhotos,
-                requireInitialPhoto = true
+                initialPhotos = initialPhotos
             )
         }
     }
@@ -574,37 +695,41 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        val hasPrimary = _uiState.value.orderPhotos.any { it.orderId == order.id && it.isPrimary }
+        launchCloudAction(
+            mutationKey = "add_photos_${order.id}",
             successMsg = { count ->
                 onSuccess()
-                "$count foto berhasil ditambahkan ke ${order.orderNumber}"
+                "$count foto berhasil disinkronkan ke ${order.orderNumber}"
             }
         ) {
-            posOpsRepo.addPhotosToExistingOrder(context, actor, order.id, order.orderNumber, shoeId, pendingPhotos)
+            opsWrites.addPhotosToOrder(context, actor, order.id, order.orderNumber, shoeId, pendingPhotos, hasPrimary)
         }
     }
 
     fun savePrinterReceiptSettings(settings: PrinterReceiptSettings, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_printer_settings",
             successMsg = {
                 onSuccess()
-                "Pengaturan printer & template kwitansi berhasil disimpan"
+                "Pengaturan printer & kwitansi tersinkron untuk semua perangkat"
             }
         ) {
-            posOpsRepo.savePrinterReceiptSettings(actor, settings)
+            opsWrites.savePrinterReceiptSettings(actor, settings)
         }
     }
 
     fun saveWhatsAppTemplate(template: WhatsAppTemplate, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_wa_${template.templateKey}",
             successMsg = {
                 onSuccess()
-                "Template WhatsApp '${template.title}' berhasil disimpan"
+                "Template WhatsApp '${template.title}' tersinkron"
             }
         ) {
-            posOpsRepo.saveWhatsAppTemplate(actor, template)
+            opsWrites.saveWhatsAppTemplate(actor, template)
         }
     }
 
@@ -625,7 +750,7 @@ class ReShoesViewModel(
     ) {
         val actor = requireActor() ?: return
         viewModelScope.launch {
-            posOpsRepo.recordWhatsAppLog(
+            opsWrites.recordWhatsAppLog(
                 actor = actor,
                 eventKey = eventKey,
                 orderId = orderId,
@@ -653,13 +778,14 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "pos_pay_${order.id}",
             successMsg = {
                 onSuccess()
                 "Pembayaran ${Formatters.formatRupiah(additionalAmountRp)} untuk ${order.orderNumber} tercatat"
             }
         ) {
-            repository.recordOrderPosPayment(actor, order, additionalAmountRp, paymentMethod)
+            opsWrites.recordOrderPosPayment(actor, order, additionalAmountRp, paymentMethod)
         }
     }
 
@@ -670,16 +796,18 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "shoe_fin_${shoe.id}",
             successMsg = {
                 onSuccess()
                 "Harga & biaya bahan ${shoe.shoeCode} diperbarui"
             }
         ) {
-            repository.updateShoeFinancials(actor, shoe, posPriceRp, directMaterialCostRp)
+            opsWrites.updateShoeFinancials(actor, shoe, posPriceRp, directMaterialCostRp)
         }
     }
 
+    // --- Task Claim, Progress & QC ---
     fun claimAssignment(assignment: WorkAssignment, technician: Technician) {
         val actor = requireActor() ?: return
         val state = _uiState.value
@@ -691,19 +819,21 @@ class ReShoesViewModel(
             )
         }
         val globalCap = state.settings?.maxActiveTasksPerTech ?: 3L
-        launchAction(
+        launchCloudAction(
+            mutationKey = "claim_${assignment.id}",
             successMsg = { "${assignment.shoeCode} (${assignment.stageName}) diambil oleh ${technician.name}" }
         ) {
-            repository.claimAssignment(actor, assignment, technician, activeForTech, globalCap)
+            opsWrites.claimAssignment(actor, assignment, technician, activeForTech, globalCap)
         }
     }
 
     fun startAssignment(assignment: WorkAssignment) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "start_${assignment.id}",
             successMsg = { "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai" }
         ) {
-            repository.startAssignment(actor, assignment)
+            opsWrites.startAssignment(actor, assignment)
         }
     }
 
@@ -714,32 +844,35 @@ class ReShoesViewModel(
         caption: String
     ) {
         val actor = requireActor() ?: return
-        launchAction(
-            successMsg = { "${photoType.labelId} berhasil disimpan" }
+        launchCloudAction(
+            mutationKey = "photo_${assignment.id}_${photoType.name}",
+            successMsg = { "${photoType.labelId} berhasil tersinkron ke cloud" }
         ) {
-            repository.uploadWorkPhoto(actor, assignment, photoType, imageBase64, caption)
+            opsWrites.uploadWorkPhoto(actor, assignment, photoType, imageBase64, caption)
         }
     }
 
     fun submitToQc(assignment: WorkAssignment, workNotes: String, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
         val photos = _uiState.value.photos.filter { it.assignmentId == assignment.id }
-        launchAction(
+        launchCloudAction(
+            mutationKey = "submit_qc_${assignment.id}",
             successMsg = {
                 onSuccess()
                 "${assignment.shoeCode} (${assignment.stageName}) dikirim ke Quality Control"
             }
         ) {
-            repository.submitAssignmentToQc(actor, assignment, workNotes, photos)
+            opsWrites.submitAssignmentToQc(actor, assignment, workNotes, photos)
         }
     }
 
     fun reassignAssignment(assignment: WorkAssignment, newTech: Technician, reason: String) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "reassign_${assignment.id}",
             successMsg = { "Tugas dipindahkan ke ${newTech.name}" }
         ) {
-            repository.reassignAssignment(actor, assignment, newTech, reason)
+            opsWrites.reassignAssignment(actor, assignment, newTech, reason)
         }
     }
 
@@ -755,7 +888,8 @@ class ReShoesViewModel(
     ) {
         val actor = requireActor() ?: return
         val state = _uiState.value
-        launchAction(
+        launchCloudAction(
+            mutationKey = "qc_${assignment.id}",
             successMsg = {
                 onSuccess()
                 if (approved) "QC Disetujui! Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} dicatat."
@@ -764,7 +898,7 @@ class ReShoesViewModel(
         ) {
             var photoId: String? = null
             if (!evidenceBase64.isNullOrBlank()) {
-                val uploadRes = repository.uploadWorkPhoto(
+                val uploadRes = opsWrites.uploadWorkPhoto(
                     actor = actor,
                     assignment = assignment,
                     photoType = PhotoType.QC_EVIDENCE,
@@ -773,7 +907,7 @@ class ReShoesViewModel(
                 )
                 if (uploadRes.isSuccess) photoId = uploadRes.getOrNull()
             }
-            repository.processQcInspection(
+            opsWrites.processQcInspection(
                 actor = actor,
                 assignment = assignment,
                 inspectorId = inspectorId,
@@ -782,11 +916,14 @@ class ReShoesViewModel(
                 notes = notes,
                 rejectionReason = rejectionReason,
                 evidencePhotoId = photoId,
+                siblingAssignmentsForShoe = state.assignments.filter { it.shoeId == assignment.shoeId },
+                currentShoe = state.shoes.firstOrNull { it.id == assignment.shoeId },
                 siblingShoesInOrder = state.shoes.filter { it.orderId == assignment.orderId }
             )
         }
     }
 
+    // --- Master Templates, Technicians, Settings, Payroll, Archive ---
     fun saveServiceTemplate(
         template: ServiceTemplate,
         name: String,
@@ -795,13 +932,14 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "tpl_${template.id}",
             successMsg = {
                 onSuccess()
                 "Template $name disimpan sebagai versi v${template.version + 1}"
             }
         ) {
-            financeRepo.saveServiceTemplateVersion(actor, template, name, description, stages)
+            mgmtWrites.saveServiceTemplateVersion(actor, template, name, description, stages)
         }
     }
 
@@ -816,32 +954,35 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_tech_${existingId ?: "new"}",
             successMsg = {
                 onSuccess()
-                if (existingId == null) "Teknisi $name ditambahkan beserta akun PIN-nya" else "Profil $name diperbarui"
+                if (existingId == null) "Profil teknisi $name ditambahkan" else "Profil $name diperbarui"
             }
         ) {
-            financeRepo.saveTechnician(actor, existingId, name, phone, roleTitle, skills, maxActiveTasks, active)
+            mgmtWrites.saveTechnician(actor, existingId, name, phone, roleTitle, skills, maxActiveTasks, active)
         }
     }
 
     fun updateSettings(shopName: String, maxActiveTasks: Long, cycleMonths: Long) {
         val actor = requireActor() ?: return
-        launchAction(
-            successMsg = { "Pengaturan sistem berhasil disimpan" }
+        launchCloudAction(
+            mutationKey = "save_settings",
+            successMsg = { "Pengaturan workshop tersinkron ke semua perangkat" }
         ) {
-            financeRepo.updateSystemSettings(actor, shopName, maxActiveTasks, cycleMonths)
+            mgmtWrites.updateSystemSettings(actor, shopName, maxActiveTasks, cycleMonths)
         }
     }
 
     fun generateMonthlyPayroll(periodMonth: String) {
         val actor = requireActor() ?: return
         val state = _uiState.value
-        launchAction(
+        launchCloudAction(
+            mutationKey = "gen_payroll_$periodMonth",
             successMsg = { count -> "Payroll $periodMonth berhasil digenerate untuk $count teknisi" }
         ) {
-            financeRepo.generateMonthlyPayroll(
+            mgmtWrites.generateMonthlyPayroll(
                 actor = actor,
                 periodMonth = periodMonth,
                 earnings = state.earnings,
@@ -854,22 +995,24 @@ class ReShoesViewModel(
 
     fun advancePayrollStatus(payroll: Payroll, targetStatus: PayrollStatus) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "adv_payroll_${payroll.id}",
             successMsg = { "Status payroll diubah ke ${targetStatus.labelId}" }
         ) {
-            financeRepo.advancePayrollStatus(actor, payroll, targetStatus)
+            mgmtWrites.advancePayrollStatus(actor, payroll, targetStatus)
         }
     }
 
     fun addAdjustment(payroll: Payroll, amountRp: Long, reason: String, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "adj_${payroll.id}",
             successMsg = {
                 onSuccess()
                 "Adjustment ${Formatters.formatRupiah(amountRp)} berhasil dicatat"
             }
         ) {
-            financeRepo.addFinancialAdjustment(actor, payroll, amountRp, reason)
+            mgmtWrites.addFinancialAdjustment(actor, payroll, amountRp, reason)
         }
     }
 
@@ -883,13 +1026,14 @@ class ReShoesViewModel(
     ) {
         val actor = requireActor() ?: return
         val earnings = _uiState.value.earnings
-        launchAction(
+        launchCloudAction(
+            mutationKey = "pay_payroll_${payroll.id}",
             successMsg = {
                 onSuccess()
                 "Pembayaran ${Formatters.formatRupiah(amountRp)} berhasil dicatat"
             }
         ) {
-            financeRepo.recordPayrollPayment(actor, payroll, amountRp, method, referenceNote, receiptBase64, earnings)
+            mgmtWrites.recordPayrollPayment(actor, payroll, amountRp, method, referenceNote, receiptBase64, earnings)
         }
     }
 
@@ -906,39 +1050,43 @@ class ReShoesViewModel(
     fun generateArchiveBatch() {
         val actor = requireActor() ?: return
         val s = _uiState.value
-        launchAction(
-            successMsg = { "Batch arsip dua bulanan berhasil dibuat & dihitung hash integritasnya" }
+        launchCloudAction(
+            mutationKey = "gen_archive",
+            successMsg = { "Batch arsip dua bulanan berhasil dibuat di cloud" }
         ) {
-            financeRepo.generateArchiveBatch(actor, s.orders, s.shoes, s.assignments, s.photos, s.earnings, s.payrolls)
+            mgmtWrites.generateArchiveBatch(actor, s.orders, s.shoes, s.assignments, s.photos, s.earnings, s.payrolls)
         }
     }
 
     fun verifyArchiveBatch(batch: ArchiveBatch) {
         val actor = requireActor() ?: return
         val s = _uiState.value
-        launchAction(
+        launchCloudAction(
+            mutationKey = "verify_archive_${batch.id}",
             successMsg = { "Integritas arsip ${batch.periodLabel} terverifikasi!" }
         ) {
-            financeRepo.verifyArchiveBatch(actor, batch, s.orders, s.shoes, s.assignments, s.payrolls)
+            mgmtWrites.verifyArchiveBatch(actor, batch, s.orders, s.shoes, s.assignments, s.payrolls)
         }
     }
 
     fun approveArchiveReset(batch: ArchiveBatch) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "approve_archive_${batch.id}",
             successMsg = { "Reset operasional periode ${batch.periodLabel} disetujui Owner" }
         ) {
-            financeRepo.approveArchiveReset(actor, batch)
+            mgmtWrites.approveArchiveReset(actor, batch)
         }
     }
 
     fun executeArchiveReset(batch: ArchiveBatch) {
         val actor = requireActor() ?: return
         val s = _uiState.value
-        launchAction(
+        launchCloudAction(
+            mutationKey = "exec_archive_${batch.id}",
             successMsg = { count -> "Reset operasional selesai ($count order dipindah ke Historical Archive). Data keuangan & audit tetap utuh." }
         ) {
-            financeRepo.executeSafeOperationalReset(actor, batch, s.orders, s.shoes, s.assignments, s.payrolls)
+            mgmtWrites.executeSafeOperationalReset(actor, batch, s.orders, s.shoes, s.assignments, s.payrolls)
         }
     }
 
@@ -974,13 +1122,14 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_opex_${existingId ?: "new"}",
             successMsg = {
                 onSuccess()
-                if (existingId == null) "Pengeluaran OPEX berhasil dicatat" else "Pengeluaran OPEX diperbarui"
+                if (existingId == null) "Pengeluaran OPEX berhasil dicatat di cloud" else "Pengeluaran OPEX diperbarui"
             }
         ) {
-            ownerFinanceRepo.saveOperatingExpense(
+            mgmtWrites.saveOperatingExpense(
                 actor = actor,
                 existingId = existingId,
                 expenseDateMillis = expenseDateMillis,
@@ -999,19 +1148,21 @@ class ReShoesViewModel(
 
     fun updateOperatingExpenseStatus(expenseId: String, targetStatus: OpexStatus) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "opex_status_$expenseId",
             successMsg = { "Status OPEX diubah ke ${targetStatus.labelId}" }
         ) {
-            ownerFinanceRepo.updateOperatingExpenseStatus(actor, expenseId, targetStatus)
+            mgmtWrites.updateOperatingExpenseStatus(actor, expenseId, targetStatus)
         }
     }
 
     fun deleteOperatingExpense(expenseId: String) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "opex_del_$expenseId",
             successMsg = { "Pengeluaran OPEX dihapus" }
         ) {
-            ownerFinanceRepo.deleteOperatingExpense(actor, expenseId)
+            mgmtWrites.deleteOperatingExpense(actor, expenseId)
         }
     }
 
@@ -1023,13 +1174,14 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_fin_target",
             successMsg = {
                 onSuccess()
                 "Target keuangan Owner berhasil disimpan"
             }
         ) {
-            ownerFinanceRepo.saveFinancialTarget(
+            mgmtWrites.saveFinancialTarget(
                 actor = actor,
                 targetMonthlyRevenueRp = targetMonthlyRevenueRp,
                 targetContributionMarginPct = targetContributionMarginPct,
@@ -1048,22 +1200,24 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "save_other_fin",
             successMsg = {
                 onSuccess()
                 "${entryType.labelId} berhasil dicatat"
             }
         ) {
-            ownerFinanceRepo.saveOtherFinancialEntry(actor, entryDateMillis, entryType, title, notes, amountRp)
+            mgmtWrites.saveOtherFinancialEntry(actor, entryDateMillis, entryType, title, notes, amountRp)
         }
     }
 
     fun deleteOtherFinancialEntry(entryId: String) {
         val actor = requireActor() ?: return
-        launchAction(
+        launchCloudAction(
+            mutationKey = "del_other_fin_$entryId",
             successMsg = { "Pos non-operasional dihapus" }
         ) {
-            ownerFinanceRepo.deleteOtherFinancialEntry(actor, entryId)
+            mgmtWrites.deleteOtherFinancialEntry(actor, entryId)
         }
     }
 
@@ -1091,10 +1245,11 @@ class ReShoesViewModel(
             totalOrdersCount = c.newOrdersCount,
             totalPairsCount = c.completedPairsCount
         )
-        launchAction(
-            successMsg = { "Snapshot Laba Rugi ${analytics.window.label} berhasil dikunci permanen" }
+        launchCloudAction(
+            mutationKey = "lock_snapshot",
+            successMsg = { "Snapshot Laba Rugi ${analytics.window.label} berhasil dikunci permanen di cloud" }
         ) {
-            ownerFinanceRepo.lockPeriodSnapshot(actor, snapshot)
+            mgmtWrites.lockPeriodSnapshot(actor, snapshot)
         }
     }
 

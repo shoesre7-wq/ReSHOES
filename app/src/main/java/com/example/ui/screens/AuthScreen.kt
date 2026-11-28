@@ -4,14 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,31 +20,30 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,61 +51,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.AppRole
-import com.example.data.PinAccount
-import com.example.ui.ReShoesUiState
+import com.example.data.remote.CloudMembershipState
+import com.example.data.remote.WorkshopCloudConstants
+import com.example.ui.components.DestructiveButton
+import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.SecondaryButton
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppComponentSize
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
-import com.example.ui.theme.tabular
 
+/**
+ * Unauthenticated entry gate using Firebase Auth + Google Sign-In via Credential Manager.
+ * Zero Firestore queries are issued while this screen is active.
+ */
 @Composable
-fun AuthScreen(
-    uiState: ReShoesUiState,
-    onSubmitPin: (accountId: String, rawPin: String) -> Unit,
+fun GoogleSignInScreen(
+    isBusy: Boolean,
+    errorMessage: String?,
+    onSignInWithGoogle: () -> Unit,
     onClearError: () -> Unit
 ) {
-    val activeAccounts = remember(uiState.pinAccounts) {
-        uiState.pinAccounts.filter { it.active }
-    }
-    val managementAccounts = remember(activeAccounts) {
-        activeAccounts.filter { it.appRole == AppRole.OWNER || it.appRole == AppRole.ADMIN }
-    }
-    val technicianAccounts = remember(activeAccounts) {
-        activeAccounts.filter { it.appRole == AppRole.TECHNICIAN }
-    }
-
-    var selectedAccountId by remember { mutableStateOf<String?>(null) }
-    var enteredPin by remember { mutableStateOf("") }
-
-    LaunchedEffect(activeAccounts) {
-        if (selectedAccountId == null && activeAccounts.isNotEmpty()) {
-            selectedAccountId = activeAccounts.first().id
-        }
-    }
-
-    LaunchedEffect(uiState.authErrorMessage) {
-        if (!uiState.authErrorMessage.isNullOrBlank()) {
-            enteredPin = ""
-        }
-    }
-
-    val selectedAccount = activeAccounts.firstOrNull { it.id == selectedAccountId }
-    val isLocked = uiState.lockoutSecondsRemaining > 0
-
-    fun appendDigit(digit: String) {
-        if (isLocked || uiState.isBusy || selectedAccount == null) return
-        if (enteredPin.length >= 6) return
-        onClearError()
-        val next = enteredPin + digit
-        enteredPin = next
-        if (next.length == 6) {
-            onSubmitPin(selectedAccount.id, next)
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -120,303 +84,142 @@ fun AuthScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 480.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier.widthIn(max = 460.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Md)
             ) {
-                // Compact Minimal Dark Brand Header
+                // Brand Identity Card
                 ReShoesCard(
                     containerColor = AppColors.SurfacePrimary,
                     borderColor = AppColors.BorderDefault,
-                    contentPadding = PaddingValues(14.dp)
+                    contentPadding = PaddingValues(20.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                             contentDescription = "Logo ReShoes",
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(AppRadius.Lg))
-                                .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg))
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(18.dp))
                         )
-                        Spacer(Modifier.width(AppSpacing.Sm))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "ReShoes Technician",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = "ReShoes Workshop",
+                                style = MaterialTheme.typography.headlineSmall,
                                 color = AppColors.TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Akses Workshop Lokal • Autentikasi PIN 6 Digit",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Database Pusat Multi-User Real-Time",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = AppColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(AppSpacing.Sm))
-
-                if (uiState.isInitializing && activeAccounts.isEmpty()) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = AppColors.Primary,
-                                trackColor = AppColors.SurfaceElevated,
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(Modifier.height(AppSpacing.Sm))
-                            Text(
-                                text = "Menyiapkan akun workshop ReShoes...",
-                                color = AppColors.TextSecondary,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                } else {
-                    // 1. Account Selection Surface
-                    ReShoesCard(
-                        containerColor = AppColors.SurfacePrimary,
-                        borderColor = AppColors.BorderDefault,
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "1. Pilih Akun",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AppColors.TextPrimary
-                                )
-                                Text(
-                                    text = "${activeAccounts.size} akun aktif",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = AppColors.TextMuted
-                                )
-                            }
-
-                            // Owner & Admin Row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-                            ) {
-                                managementAccounts.forEach { acc ->
-                                    AccountSelectorTile(
-                                        account = acc,
-                                        selected = acc.id == selectedAccountId,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("select_account_${acc.id}"),
-                                        onClick = {
-                                            selectedAccountId = acc.id
-                                            enteredPin = ""
-                                            onClearError()
-                                        }
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Tim Teknisi (${technicianAccounts.size})",
-                                style = MaterialTheme.typography.labelMedium.tabular(),
-                                color = AppColors.TextSecondary
-                            )
-
-                            // 6 Technician Accounts in compact 3x2 grid
-                            technicianAccounts.chunked(3).forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-                                ) {
-                                    rowItems.forEach { acc ->
-                                        AccountSelectorTile(
-                                            account = acc,
-                                            selected = acc.id == selectedAccountId,
-                                            compact = true,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("select_account_${acc.id}"),
-                                            onClick = {
-                                                selectedAccountId = acc.id
-                                                enteredPin = ""
-                                                onClearError()
-                                            }
-                                        )
-                                    }
-                                    repeat(3 - rowItems.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(AppSpacing.Sm))
-
-                    // 2. PIN Entry & Tactile Numeric Keypad
-                    ReShoesCard(
-                        containerColor = AppColors.SurfacePrimary,
-                        borderColor = AppColors.BorderDefault,
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = "Keamanan PIN",
-                                    tint = AppColors.PrimaryHover,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (selectedAccount != null)
-                                        "2. PIN 6 Digit — ${selectedAccount.displayName}"
-                                    else "2. Masukkan PIN 6 Digit",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AppColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-
-                            // 6 PIN Indicator Dots
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.testTag("pin_dots_indicator")
-                            ) {
-                                repeat(6) { idx ->
-                                    val filled = idx < enteredPin.length
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(if (filled) AppColors.Primary else AppColors.SurfaceSecondary)
-                                            .border(
-                                                width = 1.5.dp,
-                                                color = if (filled) AppColors.FocusRing else AppColors.BorderStrong,
-                                                shape = CircleShape
-                                            )
-                                    )
-                                }
-                            }
-
-                            if (!uiState.authErrorMessage.isNullOrBlank()) {
-                                Spacer(Modifier.height(10.dp))
-                                Surface(
-                                    color = AppColors.ErrorContainer,
-                                    shape = RoundedCornerShape(AppRadius.Md),
-                                    border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.4f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = uiState.authErrorMessage,
-                                        color = AppColors.Error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-
-                            val keypadRows = listOf(
-                                listOf("1", "2", "3"),
-                                listOf("4", "5", "6"),
-                                listOf("7", "8", "9")
-                            )
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
-                                modifier = Modifier.widthIn(max = 312.dp)
-                            ) {
-                                keypadRows.forEach { rowDigits ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-                                    ) {
-                                        rowDigits.forEach { digit ->
-                                            PinKeypadDigitButton(
-                                                digit = digit,
-                                                enabled = !isLocked && !uiState.isBusy,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("pin_key_$digit"),
-                                                onClick = { appendDigit(digit) }
-                                            )
-                                        }
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-                                ) {
-                                    PinKeypadActionButton(
-                                        icon = Icons.Outlined.Close,
-                                        contentDescription = "Bersihkan PIN",
-                                        enabled = enteredPin.isNotEmpty() && !isLocked && !uiState.isBusy,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("pin_key_clear"),
-                                        onClick = {
-                                            enteredPin = ""
-                                            onClearError()
-                                        }
-                                    )
-                                    PinKeypadDigitButton(
-                                        digit = "0",
-                                        enabled = !isLocked && !uiState.isBusy,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("pin_key_0"),
-                                        onClick = { appendDigit("0") }
-                                    )
-                                    PinKeypadActionButton(
-                                        icon = Icons.AutoMirrored.Outlined.Backspace,
-                                        contentDescription = "Hapus satu digit",
-                                        enabled = enteredPin.isNotEmpty() && !isLocked && !uiState.isBusy,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("pin_key_backspace"),
-                                        onClick = {
-                                            if (enteredPin.isNotEmpty()) {
-                                                enteredPin = enteredPin.dropLast(1)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "PIN terenkripsi PBKDF2 lokal. Owner dapat memperbarui PIN akun dari Pengaturan.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.TextMuted,
                                 textAlign = TextAlign.Center
                             )
                         }
+
+                        HorizontalDivider(
+                            thickness = AppComponentSize.BorderHairline,
+                            color = AppColors.DividerSubtle
+                        )
+
+                        // Interactive Google Sign-In CTA
+                        Button(
+                            onClick = {
+                                onClearError()
+                                onSignInWithGoogle()
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("google_sign_in_button"),
+                            shape = RoundedCornerShape(AppRadius.Lg),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppColors.Primary,
+                                contentColor = AppColors.TextInverted,
+                                disabledContainerColor = AppColors.SurfaceElevated,
+                                disabledContentColor = AppColors.TextMuted
+                            )
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AppColors.TextInverted
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Menghubungkan akun Google...",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Login,
+                                    contentDescription = "Masuk dengan Google",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Masuk dengan Google",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (!errorMessage.isNullOrBlank()) {
+                            Surface(
+                                color = AppColors.ErrorContainer,
+                                shape = RoundedCornerShape(AppRadius.Md),
+                                border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    color = AppColors.Error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Centralized 6-Account Architecture Info Card
+                ReShoesCard(
+                    containerColor = AppColors.SurfacePrimary,
+                    borderColor = AppColors.BorderDefault,
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AuthFeatureRow(
+                            icon = Icons.Outlined.Groups,
+                            title = "Akses Terkendali 6 Akun Resmi",
+                            subtitle = "1 Owner • 1 Admin • 4 Teknisi terdaftar di database pusat milik Owner."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Outlined.CloudSync,
+                            title = "Sinkronisasi Otomatis Multi-Perangkat",
+                            subtitle = "Order POS, antrean sepatu, QC, upah teknisi & laporan Laba Rugi langsung sinkron real-time."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Outlined.Security,
+                            title = "Keamanan RBAC & Audit Log Permanen",
+                            subtitle = "Setiap aksi diverifikasi oleh aturan keamanan server dan dicatat dalam audit log."
+                        )
                     }
                 }
             }
@@ -425,149 +228,233 @@ fun AuthScreen(
 }
 
 @Composable
-private fun AccountSelectorTile(
-    account: PinAccount,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    onClick: () -> Unit
+private fun AuthFeatureRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
 ) {
-    val icon: ImageVector = when (account.appRole) {
-        AppRole.OWNER -> Icons.Outlined.AdminPanelSettings
-        AppRole.ADMIN -> Icons.Outlined.ManageAccounts
-        else -> Icons.Outlined.Build
-    }
-    val containerColor = if (selected) AppColors.PrimaryTint else AppColors.SurfaceSecondary
-    val borderColor = if (selected) AppColors.Primary else AppColors.BorderDefault
-    val titleColor = AppColors.TextPrimary
-    val subColor = if (selected) AppColors.PrimaryHover else AppColors.TextMuted
-
-    Surface(
-        shape = RoundedCornerShape(AppRadius.Lg),
-        color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
-        modifier = modifier
-            .defaultMinSize(minHeight = AppComponentSize.MinTouchTarget)
-            .clip(RoundedCornerShape(AppRadius.Lg))
-            .clickable(onClick = onClick)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
     ) {
-        if (compact) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = account.accountCode,
-                    style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = subColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = account.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = titleColor,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(AppRadius.Sm))
-                        .background(if (selected) AppColors.Primary else AppColors.SurfaceElevated),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = account.displayName,
-                        tint = if (selected) AppColors.TextInverted else AppColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = account.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = titleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = account.appRole.labelId,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = subColor,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PinKeypadDigitButton(
-    digit: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(AppRadius.Lg),
-        color = if (enabled) AppColors.SurfaceSecondary else AppColors.SurfacePrimary,
-        border = BorderStroke(1.dp, if (enabled) AppColors.BorderDefault else AppColors.DividerSubtle),
-        modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(AppRadius.Lg))
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = digit,
-                style = MaterialTheme.typography.headlineSmall.tabular(),
-                color = if (enabled) AppColors.TextPrimary else AppColors.TextDisabled,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun PinKeypadActionButton(
-    icon: ImageVector,
-    contentDescription: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(AppRadius.Lg),
-        color = if (enabled) AppColors.SurfaceElevated else AppColors.SurfacePrimary,
-        border = BorderStroke(1.dp, if (enabled) AppColors.BorderStrong else AppColors.DividerSubtle),
-        modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(AppRadius.Lg))
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(AppRadius.Sm))
+                .background(AppColors.PrimaryTint),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) AppColors.TextPrimary else AppColors.TextDisabled,
-                modifier = Modifier.size(20.dp)
+                contentDescription = null,
+                tint = AppColors.PrimaryHover,
+                modifier = Modifier.size(18.dp)
             )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = AppColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextSecondary
+            )
+        }
+    }
+}
+
+/**
+ * Post-sign-in membership verification gate (Loading / Uninvited / Deactivated / Error).
+ */
+@Composable
+fun MembershipGateScreen(
+    state: CloudMembershipState,
+    onRetry: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(AppSpacing.Md),
+        contentAlignment = Alignment.Center
+    ) {
+        ReShoesCard(
+            containerColor = AppColors.SurfacePrimary,
+            borderColor = AppColors.BorderDefault,
+            contentPadding = PaddingValues(20.dp),
+            modifier = Modifier.widthIn(max = 460.dp)
+        ) {
+            when (state) {
+                is CloudMembershipState.Loading -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = AppColors.Primary,
+                            trackColor = AppColors.SurfaceElevated,
+                            strokeWidth = 2.5.dp
+                        )
+                        Text(
+                            text = "Memverifikasi Akses Workshop...",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AppColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Menghubungkan sesi Google ke database pusat ReShoes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                is CloudMembershipState.Uninvited -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MarkEmailRead,
+                            contentDescription = "Menunggu Undangan Owner",
+                            tint = AppColors.Warning,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "Akun Belum Terdaftar di Slot ReShoes",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AppColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Md),
+                            border = BorderStroke(1.dp, AppColors.BorderStrong)
+                        ) {
+                            Text(
+                                text = state.email.ifBlank { state.displayName },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AppColors.PrimaryHover,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                        Text(
+                            text = "Aplikasi ReShoes dibatasi untuk 6 akun resmi (1 Owner, 1 Admin, 4 Teknisi). Minta Owner (${WorkshopCloudConstants.OWNER_BOOTSTRAP_EMAIL}) mengundang email Google Anda dari menu Akun & Audit, lalu tekan Cek Ulang Akses.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        PrimaryButton(
+                            text = "Cek Ulang Akses",
+                            icon = Icons.Outlined.Refresh,
+                            onClick = onRetry,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("retry_membership_button")
+                        )
+                        SecondaryButton(
+                            text = "Keluar & Ganti Akun Google",
+                            icon = Icons.AutoMirrored.Outlined.Logout,
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gate_sign_out_button")
+                        )
+                    }
+                }
+
+                is CloudMembershipState.Deactivated -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Block,
+                            contentDescription = "Akun Dinonaktifkan",
+                            tint = AppColors.Error,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "Akun Dinonaktifkan oleh Owner",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AppColors.Error,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Akses untuk ${state.member.displayName} (${state.member.email}) telah dinonaktifkan oleh Owner. Hubungi Owner jika Anda memerlukan akses kembali.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        DestructiveButton(
+                            text = "Keluar Akun Google",
+                            icon = Icons.AutoMirrored.Outlined.Logout,
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gate_sign_out_button")
+                        )
+                    }
+                }
+
+                is CloudMembershipState.Error -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = "Gangguan Koneksi",
+                            tint = AppColors.Error,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "Gagal Menghubungkan Database Pusat",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AppColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        PrimaryButton(
+                            text = "Coba Lagi",
+                            icon = Icons.Outlined.Refresh,
+                            onClick = onRetry,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SecondaryButton(
+                            text = "Keluar Akun Google",
+                            icon = Icons.AutoMirrored.Outlined.Logout,
+                            onClick = onSignOut,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                is CloudMembershipState.Active -> Unit
+            }
         }
     }
 }

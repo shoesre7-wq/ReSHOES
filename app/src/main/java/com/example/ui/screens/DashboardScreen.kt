@@ -447,8 +447,8 @@ fun DashboardScreen(
                             onClick = { onNavigateRoute("archive") }
                         )
                         QuickModuleTile(
-                            title = "PIN & Audit",
-                            subtitle = "${uiState.pinAccounts.size} PIN",
+                            title = "Akun & Audit",
+                            subtitle = if (uiState.isOwner) "${uiState.workshopMembers.count { it.active }}/6 akun" else "Sesi Cloud",
                             icon = Icons.Outlined.Tune,
                             modifier = Modifier.weight(1f).testTag("hub_audit"),
                             onClick = { onNavigateRoute("audit_profile") }
