@@ -7,17 +7,17 @@
  *   - Execute as: Me (Owner)
  *   - Who has access: Anyone (strictly gated by Firebase Auth ID Token + Firestore RBAC below)
  *
- * Required Script Properties (Project Settings -> Script Properties):
- *   - FIREBASE_WEB_API_KEY   : Firebase Web API Key from Firebase Console (Project Settings -> General)
+ * Optional Script Properties (default values already pre-configured for ReShoes):
  *   - FIREBASE_PROJECT_ID    : gen-lang-client-0051194397
  *   - FIRESTORE_DATABASE_ID  : ai-studio-android-reshoest-0ac2604f-4ee6-4005-bf2d-d9ccf7643f25
  *   - OWNER_BOOTSTRAP_EMAIL  : shoesre7@gmail.com
  *   - WORKSHOP_ID            : reshoes_main
+ *   (TIDAK PERLU FIREBASE_WEB_API_KEY — verifikasi JWT + RBAC dilakukan langsung ke Google Firestore REST API!)
  *
  * Security Guarantees:
  *   1. ZERO Owner credentials, OAuth refresh tokens, or API keys are sent to Android clients.
- *   2. Every request MUST include a valid Firebase Authentication ID Token (`idToken`) verified
- *      server-side via Google Identity Toolkit (`accounts:lookup`).
+ *   2. Every request MUST include a valid Firebase Authentication ID Token (`idToken`) cryptographically
+ *      verified server-side by Google Firestore REST API (`Authorization: Bearer <idToken>`).
  *   3. Caller's active role (`OWNER`, `ADMIN`, `TECHNICIAN`) is verified server-side against
  *      Firestore `workshop_members/{uid}` on the named ReShoes database.
  *   4. All Drive folders and uploaded files stay strictly PRIVATE (never public links).
@@ -95,22 +95,12 @@ function doPost(e) {
       });
     }
 
-    // 1. Verify Firebase Auth ID Token server-side
-    var identity = verifyFirebaseIdToken_(idToken);
-    if (!identity.ok) {
-      return jsonResponse({
-        ok: false,
-        code: 'UNAUTHENTICATED',
-        error: identity.error
-      });
-    }
-
-    // 2. Verify active workshop membership & role in Firestore server-side
-    var member = verifyFirestoreMembership_(idToken, identity);
+    // Verify Firebase Auth ID Token cryptographically + active Firestore workshop_members role in one step
+    var member = verifyFirebaseAndMembership_(idToken);
     if (!member.ok) {
       return jsonResponse({
         ok: false,
-        code: 'FORBIDDEN',
+        code: member.code || 'FORBIDDEN',
         error: member.error
       });
     }
@@ -391,64 +381,82 @@ function handleFetch_(body, member) {
 }
 
 /**
- * Verifies Firebase Auth ID Token via official Identity Toolkit `accounts:lookup`.
+ * Decodes a JWT payload segment (Base64URL) into a plain JS object.
+ * NOTE: Cryptographic signature, issuer, audience, and expiry are verified server-side
+ * by Google's Firestore REST API immediately after in verifyFirebaseAndMembership_.
  */
-function verifyFirebaseIdToken_(idToken) {
-  var props = PropertiesService.getScriptProperties();
-  var apiKey = String(props.getProperty('FIREBASE_WEB_API_KEY') || '').trim();
-  if (!apiKey) {
-    return {
-      ok: false,
-      error: 'Konfigurasi server belum lengkap: FIREBASE_WEB_API_KEY belum disetel di Script Properties.'
-    };
+function decodeJwtPayload_(idToken) {
+  var parts = String(idToken || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    var payloadB64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (payloadB64.length % 4 !== 0) {
+      payloadB64 += '=';
+    }
+    var jsonStr = Utilities.newBlob(Utilities.base64Decode(payloadB64)).getDataAsString('UTF-8');
+    return JSON.parse(jsonStr);
+  } catch (e) {
+    return null;
   }
-
-  var url = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(apiKey);
-  var resp = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify({ idToken: idToken }),
-    muteHttpExceptions: true
-  });
-
-  if (resp.getResponseCode() !== 200) {
-    return { ok: false, error: 'Sesi Firebase tidak valid atau sudah berakhir. Silakan login ulang.' };
-  }
-
-  var data = JSON.parse(resp.getContentText());
-  if (!data.users || !data.users.length) {
-    return { ok: false, error: 'Akun Firebase tidak ditemukan.' };
-  }
-
-  var u = data.users[0];
-  if (u.disabled === true) {
-    return { ok: false, error: 'Akun pengguna sedang dinonaktifkan.' };
-  }
-  if (u.emailVerified !== true) {
-    return { ok: false, error: 'Email akun Google belum terverifikasi.' };
-  }
-
-  return {
-    ok: true,
-    uid: String(u.localId || ''),
-    email: String(u.email || '').toLowerCase(),
-    emailVerified: true
-  };
 }
 
 /**
- * Verifies active membership & role from ReShoes named Firestore database using caller's ID token.
+ * Cryptographically verifies Firebase Auth ID Token AND active workshop role directly
+ * via Google Firestore REST API (`Authorization: Bearer <idToken>`).
+ *
+ * Does NOT require FIREBASE_WEB_API_KEY (eliminating Android API-key restriction 403 errors).
+ * Google Firestore rejects any forged, tampered, wrong-project, or expired JWT with HTTP 401
+ * BEFORE evaluating security rules or checking document existence.
  */
-function verifyFirestoreMembership_(idToken, identity) {
+function verifyFirebaseAndMembership_(idToken) {
   var props = PropertiesService.getScriptProperties();
   var projectId = String(props.getProperty('FIREBASE_PROJECT_ID') || DEFAULT_PROJECT_ID).trim();
   var databaseId = String(props.getProperty('FIRESTORE_DATABASE_ID') || DEFAULT_DATABASE_ID).trim();
   var workshopId = String(props.getProperty('WORKSHOP_ID') || DEFAULT_WORKSHOP_ID).trim();
   var ownerEmail = String(props.getProperty('OWNER_BOOTSTRAP_EMAIL') || DEFAULT_OWNER_EMAIL).trim().toLowerCase();
 
+  var claims = decodeJwtPayload_(idToken);
+  if (!claims) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Format token autentikasi Firebase tidak valid.'
+    };
+  }
+
+  var uid = String(claims.user_id || claims.sub || '').trim();
+  var email = String(claims.email || '').trim().toLowerCase();
+  var emailVerified = claims.email_verified === true;
+  var expectedIssuer = 'https://securetoken.google.com/' + projectId;
+
+  if (!uid || !/^[a-zA-Z0-9_-]{3,128}$/.test(uid)) {
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'UID pengguna pada token tidak valid.' };
+  }
+  if (claims.aud !== projectId || claims.iss !== expectedIssuer) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Token bukan berasal dari proyek Firebase ReShoes (' + projectId + ').'
+    };
+  }
+  if (typeof claims.exp === 'number' && (claims.exp * 1000) < (Date.now() - 60000)) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Token Firebase sudah kedaluwarsa. Aplikasi akan memperbarui token secara otomatis.'
+    };
+  }
+  if (!emailVerified || !email) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: 'Email akun Google belum terverifikasi.'
+    };
+  }
+
   var docUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(projectId) +
     '/databases/' + encodeURIComponent(databaseId) +
-    '/documents/workshop_members/' + encodeURIComponent(identity.uid);
+    '/documents/workshop_members/' + encodeURIComponent(uid);
 
   var resp = UrlFetchApp.fetch(docUrl, {
     method: 'get',
@@ -456,7 +464,16 @@ function verifyFirestoreMembership_(idToken, identity) {
     muteHttpExceptions: true
   });
 
-  if (resp.getResponseCode() === 200) {
+  var statusCode = resp.getResponseCode();
+  if (statusCode === 401) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Verifikasi token Firebase ditolak server (HTTP 401). Coba lagi atau login ulang.'
+    };
+  }
+
+  if (statusCode === 200) {
     var doc = JSON.parse(resp.getContentText());
     var f = doc.fields || {};
     var docWorkshop = f.workshopId && f.workshopId.stringValue ? f.workshopId.stringValue : '';
@@ -465,25 +482,42 @@ function verifyFirestoreMembership_(idToken, identity) {
     if (docWorkshop === workshopId && active && (role === 'OWNER' || role === 'ADMIN' || role === 'TECHNICIAN')) {
       return {
         ok: true,
-        uid: identity.uid,
-        email: identity.email,
+        uid: uid,
+        email: email,
         role: role
       };
     }
-    return { ok: false, error: 'Akun Anda tidak aktif atau tidak memiliki izin pada workshop ini.' };
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: 'Akun Anda tidak aktif atau tidak memiliki izin pada workshop ini.'
+    };
   }
 
-  // Fallback for bootstrapped Owner before first document creation
-  if (identity.email === ownerEmail && identity.emailVerified) {
+  // HTTP 404 is only reachable AFTER Google Firestore cryptographically verified the Bearer JWT
+  // AND firestore.rules evaluated allow get (isSignedIn() && request.auth.uid == memberUid).
+  if (statusCode === 404 && email === ownerEmail && emailVerified) {
     return {
       ok: true,
-      uid: identity.uid,
-      email: identity.email,
+      uid: uid,
+      email: email,
       role: 'OWNER'
     };
   }
 
-  return { ok: false, error: 'Akses ditolak: akun belum terdaftar pada daftar 6 pengguna ReShoes.' };
+  if (statusCode === 403) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: 'Akses Firestore ditolak (403): pastikan akun terdaftar aktif di 6 slot ReShoes.'
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'INTERNAL_ERROR',
+    error: 'Gagal memverifikasi akun ke Firestore (HTTP ' + statusCode + ').'
+  };
 }
 
 /**

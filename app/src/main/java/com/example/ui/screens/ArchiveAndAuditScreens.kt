@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppRole
 import com.example.data.ArchiveBatch
@@ -897,7 +898,10 @@ fun AuditAndProfileScreen(
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 listOf(
                                     ImageStorageProvider.GOOGLE_DRIVE,
                                     ImageStorageProvider.FIREBASE_STORAGE
@@ -907,8 +911,10 @@ fun AuditAndProfileScreen(
                                         onClick = { selectedStorageProvider = provider },
                                         label = {
                                             Text(
-                                                text = if (provider == ImageStorageProvider.GOOGLE_DRIVE) "Google Drive Owner" else "Firebase Storage (Legacy)",
-                                                style = MaterialTheme.typography.labelSmall
+                                                text = if (provider == ImageStorageProvider.GOOGLE_DRIVE) "Google Drive" else "Firebase Legacy",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         modifier = Modifier.testTag("storage_provider_${provider.name.lowercase()}")
@@ -922,7 +928,7 @@ fun AuditAndProfileScreen(
                                     driveWebAppUrl = it
                                     driveTestResult = null
                                 },
-                                label = { Text("URL Google Apps Script Web App (/exec)") },
+                                label = { Text("URL Google Apps Script (/exec)") },
                                 placeholder = { Text("https://script.google.com/macros/s/.../exec") },
                                 singleLine = true,
                                 isError = !isUrlFormatValid,
@@ -931,7 +937,7 @@ fun AuditAndProfileScreen(
                                         text = if (!isUrlFormatValid) {
                                             "Harus berformat https://script.google.com/macros/s/<ID>/exec"
                                         } else {
-                                            "Endpoint publik non-rahasia. Token Owner & API key hanya ada di Apps Script."
+                                            "Endpoint publik non-rahasia. Token Owner tetap di Apps Script."
                                         },
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -945,9 +951,11 @@ fun AuditAndProfileScreen(
 
                             if (driveRootFolderId.isNotBlank()) {
                                 Text(
-                                    text = "Root Folder ID: $driveRootFolderId (RESHOES_DATABASE_OWNER • Privat)",
+                                    text = "Root ID: $driveRootFolderId (Privat)",
                                     style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = AppColors.Success
+                                    color = AppColors.Success,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
@@ -965,7 +973,7 @@ fun AuditAndProfileScreen(
                                         text = res.message,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (res.ok) AppColors.Success else AppColors.Error,
-                                        modifier = Modifier.padding(10.dp)
+                                        modifier = Modifier.padding(8.dp)
                                     )
                                 }
                             }
@@ -975,7 +983,7 @@ fun AuditAndProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SecondaryButton(
-                                    text = if (isTestingDrive) "Menguji..." else "Uji Koneksi Drive",
+                                    text = if (isTestingDrive) "Menguji..." else "Uji Drive",
                                     enabled = !isTestingDrive && trimmedUrl.isNotEmpty() && isUrlFormatValid,
                                     onClick = {
                                         isTestingDrive = true
@@ -993,7 +1001,7 @@ fun AuditAndProfileScreen(
                                         .testTag("test_drive_connection_button")
                                 )
                                 PrimaryButton(
-                                    text = "Simpan Konfigurasi",
+                                    text = "Simpan",
                                     enabled = isUrlFormatValid && (selectedStorageProvider != ImageStorageProvider.GOOGLE_DRIVE || trimmedUrl.isNotEmpty()),
                                     onClick = {
                                         onUpdateDriveStorageConfig(

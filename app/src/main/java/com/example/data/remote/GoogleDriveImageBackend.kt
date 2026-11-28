@@ -422,14 +422,18 @@ object GoogleDriveImageLoader {
         val endpoint = configuredWebAppUrl.get()
         if (!GoogleDrivePathPolicy.isValidAppsScriptWebAppUrl(endpoint)) return@withContext null
 
-        val idToken = runCatching {
-            Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
-        }.getOrNull()
+        val user = Firebase.auth.currentUser ?: return@withContext null
+        val idToken = runCatching { user.getIdToken(false).await().token }.getOrNull()
         if (idToken.isNullOrBlank()) return@withContext null
 
-        val bytes = transportRef.get().fetchPrivateImageBytes(endpoint!!, idToken, cleanId)
-            ?: return@withContext null
-        if (bytes.isEmpty()) return@withContext null
+        var bytes = transportRef.get().fetchPrivateImageBytes(endpoint!!, idToken, cleanId)
+        if (bytes == null || bytes.isEmpty()) {
+            val refreshedToken = runCatching { user.getIdToken(true).await().token }.getOrNull()
+            if (!refreshedToken.isNullOrBlank() && refreshedToken != idToken) {
+                bytes = transportRef.get().fetchPrivateImageBytes(endpoint, refreshedToken, cleanId)
+            }
+        }
+        if (bytes == null || bytes.isEmpty()) return@withContext null
 
         runCatching { cacheFile.writeBytes(bytes) }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null

@@ -138,13 +138,13 @@ fun DashboardScreen(
                         painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                         contentDescription = "Logo ReShoes",
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(40.dp)
                             .clip(RoundedCornerShape(AppRadius.Lg))
                             .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg))
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

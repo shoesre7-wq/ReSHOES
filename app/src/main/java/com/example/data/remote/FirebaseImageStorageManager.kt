@@ -409,12 +409,25 @@ class FirebaseImageStorageManager(
             caption = task.caption
         )
 
-        val outcome = executeWithBackoff(
+        var outcome = executeWithBackoff(
             transport = driveTransport,
             webAppUrl = webAppUrl,
             request = request,
             delaysMs = backoffDelaysMs
         )
+        var refreshedTokenValid = false
+        if (outcome is DriveUploadOutcome.Failure && outcome.sessionExpired) {
+            val refreshed = runCatching { requireFreshFirebaseIdToken(forceRefresh = true) }.getOrNull()
+            if (!refreshed.isNullOrBlank()) {
+                refreshedTokenValid = true
+                outcome = executeWithBackoff(
+                    transport = driveTransport,
+                    webAppUrl = webAppUrl,
+                    request = request.copy(idToken = refreshed),
+                    delaysMs = backoffDelaysMs
+                )
+            }
+        }
 
         when (outcome) {
             is DriveUploadOutcome.Success -> {
@@ -474,7 +487,12 @@ class FirebaseImageStorageManager(
                 }
             }
             is DriveUploadOutcome.Failure -> {
-                if (outcome.sessionExpired) onSessionExpired()
+                val effectiveMsg = if (outcome.sessionExpired && refreshedTokenValid) {
+                    "Token Google aktif, namun ditolak Apps Script. Perbarui Code.gs terbaru lalu Deploy versi baru di Apps Script Owner."
+                } else {
+                    if (outcome.sessionExpired && !refreshedTokenValid) onSessionExpired()
+                    outcome.message
+                }
                 val nextStatus = if (!isOnlineRef.get() || outcome.code == "NETWORK_ERROR") {
                     if (!isOnlineRef.get()) PhotoUploadStatus.WAITING_SYNC else PhotoUploadStatus.FAILED
                 } else {
@@ -484,23 +502,23 @@ class FirebaseImageStorageManager(
                     task = task,
                     provider = ImageStorageProvider.GOOGLE_DRIVE.name,
                     status = nextStatus,
-                    error = outcome.message,
+                    error = effectiveMsg,
                     cached = cached
                 )
                 recordPhotoAuditLog(
                     action = "PHOTO_UPLOAD_FAILED",
                     entityType = "order_photos",
                     entityId = task.photoId,
-                    details = "Upload Drive gagal [${outcome.code}] order ${task.orderId}: ${outcome.message.take(240)}"
+                    details = "Upload Drive gagal [${outcome.code}] order ${task.orderId}: ${effectiveMsg.take(240)}"
                 )
                 _queueState.update { state ->
                     state.copy(
                         failedOrderPhotoIds = if (nextStatus == PhotoUploadStatus.FAILED) state.failedOrderPhotoIds + task.photoId else state.failedOrderPhotoIds,
                         waitingSyncIds = if (nextStatus == PhotoUploadStatus.WAITING_SYNC) state.waitingSyncIds + task.photoId else state.waitingSyncIds,
-                        lastError = outcome.message
+                        lastError = effectiveMsg
                     )
                 }
-                onUploadFailure(outcome.message)
+                onUploadFailure(effectiveMsg)
             }
         }
     }
@@ -731,12 +749,25 @@ class FirebaseImageStorageManager(
             caption = task.caption
         )
 
-        val outcome = executeWithBackoff(
+        var outcome = executeWithBackoff(
             transport = driveTransport,
             webAppUrl = webAppUrl,
             request = request,
             delaysMs = backoffDelaysMs
         )
+        var refreshedTokenValid = false
+        if (outcome is DriveUploadOutcome.Failure && outcome.sessionExpired) {
+            val refreshed = runCatching { requireFreshFirebaseIdToken(forceRefresh = true) }.getOrNull()
+            if (!refreshed.isNullOrBlank()) {
+                refreshedTokenValid = true
+                outcome = executeWithBackoff(
+                    transport = driveTransport,
+                    webAppUrl = webAppUrl,
+                    request = request.copy(idToken = refreshed),
+                    delaysMs = backoffDelaysMs
+                )
+            }
+        }
 
         when (outcome) {
             is DriveUploadOutcome.Success -> {
@@ -796,29 +827,34 @@ class FirebaseImageStorageManager(
                 }
             }
             is DriveUploadOutcome.Failure -> {
-                if (outcome.sessionExpired) onSessionExpired()
+                val effectiveMsg = if (outcome.sessionExpired && refreshedTokenValid) {
+                    "Token Google aktif, namun ditolak Apps Script. Perbarui Code.gs terbaru lalu Deploy versi baru di Apps Script Owner."
+                } else {
+                    if (outcome.sessionExpired && !refreshedTokenValid) onSessionExpired()
+                    outcome.message
+                }
                 val nextStatus = if (!isOnlineRef.get()) PhotoUploadStatus.WAITING_SYNC else PhotoUploadStatus.FAILED
                 persistWorkPhotoStatus(
                     task = task,
                     provider = ImageStorageProvider.GOOGLE_DRIVE.name,
                     status = nextStatus,
-                    error = outcome.message,
+                    error = effectiveMsg,
                     cached = cached
                 )
                 recordPhotoAuditLog(
                     action = "PHOTO_UPLOAD_FAILED",
                     entityType = "work_photos",
                     entityId = task.photoId,
-                    details = "Upload Drive gagal [${outcome.code}] kerja ${task.transactionId}: ${outcome.message.take(240)}"
+                    details = "Upload Drive gagal [${outcome.code}] kerja ${task.transactionId}: ${effectiveMsg.take(240)}"
                 )
                 _queueState.update { state ->
                     state.copy(
                         failedWorkPhotoIds = if (nextStatus == PhotoUploadStatus.FAILED) state.failedWorkPhotoIds + task.photoId else state.failedWorkPhotoIds,
                         waitingSyncIds = if (nextStatus == PhotoUploadStatus.WAITING_SYNC) state.waitingSyncIds + task.photoId else state.waitingSyncIds,
-                        lastError = outcome.message
+                        lastError = effectiveMsg
                     )
                 }
-                onUploadFailure(outcome.message)
+                onUploadFailure(effectiveMsg)
             }
         }
     }
@@ -932,10 +968,10 @@ class FirebaseImageStorageManager(
         }
     }
 
-    private suspend fun requireFreshFirebaseIdToken(): String {
+    private suspend fun requireFreshFirebaseIdToken(forceRefresh: Boolean = false): String {
         val user = auth.currentUser
             ?: throw SecurityException("Sesi login Google berakhir. Masuk ulang lalu tekan Coba Lagi.")
-        val token = user.getIdToken(false).await().token
+        val token = user.getIdToken(forceRefresh).await().token
         if (token.isNullOrBlank()) {
             throw SecurityException("Token autentikasi Firebase kosong. Silakan login ulang.")
         }
@@ -943,10 +979,16 @@ class FirebaseImageStorageManager(
     }
 
     suspend fun testDriveConnection(webAppUrl: String): DrivePingResult {
-        val token = runCatching { requireFreshFirebaseIdToken() }.getOrElse {
+        val token = runCatching { requireFreshFirebaseIdToken(forceRefresh = true) }.getOrElse {
             return DrivePingResult(ok = false, message = it.localizedMessage ?: "Sesi Google tidak aktif.")
         }
-        return driveTransport.ping(webAppUrl, token)
+        val result = driveTransport.ping(webAppUrl, token)
+        if (!result.ok && result.message.contains("Sesi Firebase", ignoreCase = true)) {
+            return result.copy(
+                message = "Token Google aktif, namun ditolak Apps Script. Salin Code.gs terbaru ke Apps Script Owner lalu Deploy > Manage deployments > New version."
+            )
+        }
+        return result
     }
 
     private suspend fun recordPhotoAuditLog(

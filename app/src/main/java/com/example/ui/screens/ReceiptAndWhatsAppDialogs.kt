@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -388,126 +389,133 @@ fun OrderPhotoFullScreenDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(AppColors.Background.copy(alpha = 0.96f))
+                .safeDrawingPadding()
                 .padding(AppSpacing.Md)
         ) {
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(AppComponentSize.MinTouchTarget)
-                    .clip(CircleShape)
-                    .background(AppColors.SurfaceElevated)
-                    .border(1.dp, AppColors.BorderStrong, CircleShape)
-                    .testTag("order_photo_close_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Tutup pratinjau foto",
-                    tint = AppColors.TextPrimary
-                )
-            }
-
             Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                when {
-                    httpOrLocalModel != null -> {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(httpOrLocalModel)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = photo.caption ?: "Foto sepatu order",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(420.dp)
-                                .clip(RoundedCornerShape(AppRadius.Modal))
-                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(AppComponentSize.MinTouchTarget)
+                            .clip(CircleShape)
+                            .background(AppColors.SurfaceElevated)
+                            .border(1.dp, AppColors.BorderStrong, CircleShape)
+                            .testTag("order_photo_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Tutup pratinjau foto",
+                            tint = AppColors.TextPrimary
                         )
                     }
-                    driveFullBmp != null -> {
-                        Image(
-                            bitmap = driveFullBmp!!.asImageBitmap(),
-                            contentDescription = photo.caption ?: "Foto sepatu order",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(420.dp)
-                                .clip(RoundedCornerShape(AppRadius.Modal))
-                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
-                        )
-                    }
-                    isLoadingDriveFull -> {
-                        Surface(
-                            color = AppColors.SurfaceSecondary,
-                            shape = RoundedCornerShape(AppRadius.Card),
-                            border = BorderStroke(1.dp, AppColors.BorderDefault),
-                            modifier = Modifier.padding(AppSpacing.Lg)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(AppSpacing.Lg),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                }
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        httpOrLocalModel != null -> {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(httpOrLocalModel)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = photo.caption ?: "Foto sepatu order",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(AppRadius.Modal))
+                                    .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                            )
+                        }
+                        driveFullBmp != null -> {
+                            Image(
+                                bitmap = driveFullBmp!!.asImageBitmap(),
+                                contentDescription = photo.caption ?: "Foto sepatu order",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(AppRadius.Modal))
+                                    .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                            )
+                        }
+                        isLoadingDriveFull -> {
+                            Surface(
+                                color = AppColors.SurfaceSecondary,
+                                shape = RoundedCornerShape(AppRadius.Card),
+                                border = BorderStroke(1.dp, AppColors.BorderDefault),
+                                modifier = Modifier.padding(AppSpacing.Md)
                             ) {
-                                CircularProgressIndicator(color = AppColors.Primary, strokeWidth = 2.4.dp)
-                                Text(
-                                    text = "Memuat foto resolusi penuh dari Google Drive Owner...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppColors.TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                                Column(
+                                    modifier = Modifier.padding(AppSpacing.Md),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(color = AppColors.Primary, strokeWidth = 2.4.dp)
+                                    Text(
+                                        text = "Memuat foto penuh dari Google Drive Owner...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
-                    }
-                    legacyBmp != null -> {
-                        Image(
-                            bitmap = legacyBmp.asImageBitmap(),
-                            contentDescription = photo.caption ?: "Foto sepatu order",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(420.dp)
-                                .clip(RoundedCornerShape(AppRadius.Modal))
-                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
-                        )
-                    }
-                    else -> {
-                        Surface(
-                            color = AppColors.SurfaceSecondary,
-                            shape = RoundedCornerShape(AppRadius.Card),
-                            border = BorderStroke(1.dp, AppColors.BorderDefault),
-                            modifier = Modifier.padding(AppSpacing.Lg)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(AppSpacing.Lg),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                        legacyBmp != null -> {
+                            Image(
+                                bitmap = legacyBmp.asImageBitmap(),
+                                contentDescription = photo.caption ?: "Foto sepatu order",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(AppRadius.Modal))
+                                    .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                            )
+                        }
+                        else -> {
+                            Surface(
+                                color = AppColors.SurfaceSecondary,
+                                shape = RoundedCornerShape(AppRadius.Card),
+                                border = BorderStroke(1.dp, AppColors.BorderDefault),
+                                modifier = Modifier.padding(AppSpacing.Md)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.HideImage,
-                                    contentDescription = "File foto tidak ditemukan",
-                                    tint = AppColors.TextMuted,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = when {
-                                        photo.isUploading -> "Foto sedang diunggah ke Google Drive Owner..."
-                                        photo.isWaitingSync -> "Foto menunggu koneksi internet untuk sinkronisasi."
-                                        else -> "File foto belum tersedia di server maupun perangkat."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppColors.TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                                Column(
+                                    modifier = Modifier.padding(AppSpacing.Md),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.HideImage,
+                                        contentDescription = "File foto tidak ditemukan",
+                                        tint = AppColors.TextMuted,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = when {
+                                            photo.isUploading -> "Foto sedang diunggah ke Google Drive Owner..."
+                                            photo.isWaitingSync -> "Foto menunggu koneksi internet untuk sinkronisasi."
+                                            else -> "File foto belum tersedia di server maupun perangkat."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppColors.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 val docLabel = photo.driveCategory?.let { DrivePhotoCategory.safeFromFolder(it).labelId }
                     ?: OrderPhotoDocType.safeFrom(photo.docType).labelId
                 Text(

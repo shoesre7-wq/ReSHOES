@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -482,6 +483,7 @@ private fun AuthenticatedReShoesWorkspace(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .imePadding()
                 ) {
                     // Compact Live Connection, Identity, Async Upload & Real-Time Sync Status Strip
                     val failedOrderPhotoCount = remember(uiState.orderPhotos) {
@@ -903,192 +905,207 @@ private fun CloudSyncStatusStrip(
             .fillMaxWidth()
             .testTag("cloud_sync_status_strip")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppSpacing.Md, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompactPhone = maxWidth < 440.dp
+            val compactStatusText = when {
+                sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> "Sesi Berakhir"
+                !syncState.isOnline -> "Offline"
+                isCompactPhone && statusText.contains("Real-Time") -> "Real-Time"
+                else -> statusText
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSpacing.Md, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = userName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AppColors.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Surface(
-                        color = AppColors.PrimaryTint,
-                        shape = RoundedCornerShape(AppRadius.Sm),
-                        border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.4f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = roleLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AppColors.PrimaryHover,
+                            text = userName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (uploadState.activeUploadCount > 0) {
                         Surface(
                             color = AppColors.PrimaryTint,
-                            shape = RoundedCornerShape(AppRadius.Pill),
-                            border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
+                            shape = RoundedCornerShape(AppRadius.Sm),
+                            border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.4f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Text(
+                                text = roleLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.PrimaryHover,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (uploadState.activeUploadCount > 0) {
+                            Surface(
+                                color = AppColors.PrimaryTint,
+                                shape = RoundedCornerShape(AppRadius.Pill),
+                                border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CloudUpload,
-                                    contentDescription = "Mengunggah foto",
-                                    tint = AppColors.PrimaryHover,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "Upload ${uploadState.activeUploadCount}",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = AppColors.PrimaryHover,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudUpload,
+                                        contentDescription = "Mengunggah foto",
+                                        tint = AppColors.PrimaryHover,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "Upload ${uploadState.activeUploadCount}",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = AppColors.PrimaryHover,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else if (totalFailedPhotos > 0) {
+                            Surface(
+                                color = AppColors.ErrorContainer,
+                                shape = RoundedCornerShape(AppRadius.Pill),
+                                border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(AppRadius.Pill))
+                                    .clickable(onClick = onRetryAllUploads)
+                                    .testTag("retry_all_failed_uploads_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Coba lagi upload foto gagal",
+                                        tint = AppColors.Error,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = if (isCompactPhone) "$totalFailedPhotos Gagal" else "$totalFailedPhotos Gagal • Coba Lagi",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = AppColors.Error,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else if (totalWaitingSyncPhotos > 0) {
+                            Surface(
+                                color = AppColors.WarningContainer,
+                                shape = RoundedCornerShape(AppRadius.Pill),
+                                border = BorderStroke(1.dp, AppColors.Warning.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(AppRadius.Pill))
+                                    .clickable(onClick = onRetryAllUploads)
+                                    .testTag("waiting_sync_uploads_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudUpload,
+                                        contentDescription = "Foto menunggu sinkronisasi",
+                                        tint = AppColors.Warning,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = if (isCompactPhone) "$totalWaitingSyncPhotos Sync" else "$totalWaitingSyncPhotos Menunggu Sync",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = AppColors.Warning,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
-                    } else if (totalFailedPhotos > 0) {
-                        Surface(
-                            color = AppColors.ErrorContainer,
-                            shape = RoundedCornerShape(AppRadius.Pill),
-                            border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(AppRadius.Pill))
-                                .clickable(onClick = onRetryAllUploads)
-                                .testTag("retry_all_failed_uploads_pill")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Coba lagi upload foto gagal",
-                                    tint = AppColors.Error,
-                                    modifier = Modifier.size(12.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = compactStatusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = dotColor,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                if (sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED) {
+                    Surface(
+                        color = AppColors.ErrorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("session_expired_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.Md, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Warning,
+                                contentDescription = "Sesi berakhir",
+                                tint = AppColors.Error,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Sesi akun Google berakhir. Masuk ulang agar sinkronisasi kembali aktif.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.Error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onReauthenticate) {
                                 Text(
-                                    text = "$totalFailedPhotos Gagal • Coba Lagi",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    text = "Masuk Ulang",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = AppColors.Error,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                    } else if (totalWaitingSyncPhotos > 0) {
-                        Surface(
-                            color = AppColors.WarningContainer,
-                            shape = RoundedCornerShape(AppRadius.Pill),
-                            border = BorderStroke(1.dp, AppColors.Warning.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(AppRadius.Pill))
-                                .clickable(onClick = onRetryAllUploads)
-                                .testTag("waiting_sync_uploads_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CloudUpload,
-                                    contentDescription = "Foto menunggu sinkronisasi",
-                                    tint = AppColors.Warning,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "$totalWaitingSyncPhotos Menunggu Sync",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = AppColors.Warning,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = dotColor,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
                     }
                 }
-            }
 
-            if (sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED) {
-                Surface(
-                    color = AppColors.ErrorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("session_expired_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpacing.Md, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Warning,
-                            contentDescription = "Sesi berakhir",
-                            tint = AppColors.Error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Sesi akun Google berakhir. Masuk ulang agar sinkronisasi kembali aktif.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AppColors.Error,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onReauthenticate) {
-                            Text(
-                                text = "Masuk Ulang",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.Error,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                HorizontalDivider(
+                    thickness = AppComponentSize.BorderHairline,
+                    color = AppColors.DividerSubtle
+                )
             }
-
-            HorizontalDivider(
-                thickness = AppComponentSize.BorderHairline,
-                color = AppColors.DividerSubtle
-            )
         }
     }
 }

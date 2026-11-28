@@ -55,20 +55,20 @@ object AppColors {
 
 object AppSpacing {
     val Xxs: Dp = 4.dp
-    val Xs: Dp = 8.dp
-    val Sm: Dp = 12.dp
-    val Md: Dp = 16.dp
-    val Lg: Dp = 20.dp
-    val Xl: Dp = 24.dp
-    val Xxl: Dp = 32.dp
+    val Xs: Dp = 6.dp
+    val Sm: Dp = 10.dp
+    val Md: Dp = 12.dp
+    val Lg: Dp = 16.dp
+    val Xl: Dp = 20.dp
+    val Xxl: Dp = 28.dp
 }
 
 object AppRadius {
-    val Sm: Dp = 8.dp
-    val Md: Dp = 10.dp
-    val Lg: Dp = 12.dp
-    val Card: Dp = 14.dp
-    val Modal: Dp = 16.dp
+    val Sm: Dp = 6.dp
+    val Md: Dp = 8.dp
+    val Lg: Dp = 10.dp
+    val Card: Dp = 12.dp
+    val Modal: Dp = 14.dp
     val Pill: Dp = 999.dp
 }
 
@@ -80,21 +80,21 @@ object AppElevation {
 }
 
 object AppIconSize {
-    val Xs: Dp = 14.dp
-    val Sm: Dp = 16.dp
-    val Default: Dp = 20.dp
-    val Nav: Dp = 22.dp
-    val Lg: Dp = 24.dp
-    val EmptyHero: Dp = 28.dp
+    val Xs: Dp = 13.dp
+    val Sm: Dp = 15.dp
+    val Default: Dp = 18.dp
+    val Nav: Dp = 20.dp
+    val Lg: Dp = 22.dp
+    val EmptyHero: Dp = 26.dp
 }
 
 object AppComponentSize {
     val MinTouchTarget: Dp = 48.dp
-    val ButtonHeight: Dp = 48.dp
-    val CompactButtonHeight: Dp = 44.dp
-    val InputHeight: Dp = 52.dp
-    val TopBarHeight: Dp = 56.dp
-    val NavBarHeight: Dp = 64.dp
+    val ButtonHeight: Dp = 44.dp
+    val CompactButtonHeight: Dp = 40.dp
+    val InputHeight: Dp = 48.dp
+    val TopBarHeight: Dp = 48.dp
+    val NavBarHeight: Dp = 58.dp
     val BorderHairline: Dp = 1.dp
     val MaxContentWidth: Dp = 680.dp
 }
@@ -109,7 +109,7 @@ object AppBreakpoints {
     val CompactSmall: Dp = 360.dp
     val CompactStandard: Dp = 390.dp
     val CompactLarge: Dp = 430.dp
-    val TabletRail: Dp = 600.dp
+    val TabletRail: Dp = 640.dp
 }
 
 object AppAccessibility {
