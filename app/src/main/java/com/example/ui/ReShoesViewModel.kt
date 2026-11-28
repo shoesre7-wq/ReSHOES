@@ -695,9 +695,13 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val hasPrimary = _uiState.value.orderPhotos.any { it.orderId == order.id && it.isPrimary }
+        val hasPrimary = _uiState.value.orderPhotos.any { photo ->
+            photo.orderId == order.id &&
+                (if (shoeId != null) photo.shoeId == shoeId else photo.shoeId == null) &&
+                photo.isPrimary
+        }
         launchCloudAction(
-            mutationKey = "add_photos_${order.id}",
+            mutationKey = "add_photos_${order.id}_${shoeId ?: "order"}",
             successMsg = { count ->
                 onSuccess()
                 "$count foto berhasil disinkronkan ke ${order.orderNumber}"

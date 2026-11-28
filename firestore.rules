@@ -63,11 +63,19 @@ service cloud.firestore {
       return /databases/$(database)/documents/workshop_members/$(request.auth.uid);
     }
 
+    function isMissingOrWorkshop() {
+      return resource == null || isWorkshop(existing());
+    }
+
+    function activeMemberRole() {
+      let m = exists(memberPath()) ? get(memberPath()).data : null;
+      return m != null && m.active == true && m.workshopId == 'reshoes_main' ? m.role : 'NONE';
+    }
+
     function callerRole() {
-      let m = isSignedIn() && exists(memberPath()) ? get(memberPath()).data : null;
       return isBootstrappedOwner()
         ? 'OWNER'
-        : (m != null && m.active == true && m.workshopId == 'reshoes_main' ? m.role : 'NONE');
+        : (isSignedIn() ? activeMemberRole() : 'NONE');
     }
 
     function isActiveMember() {
@@ -547,7 +555,7 @@ service cloud.firestore {
     match /workshop_invites/{inviteKey} {
       allow get: if isSignedIn() && isValidId(inviteKey) && (
         isOwner() ||
-        (hasVerifiedEmail() && existing().email.lower() == request.auth.token.email.lower())
+        (hasVerifiedEmail() && resource != null && existing().email.lower() == request.auth.token.email.lower())
       );
       allow list: if isOwner() && isWorkshop(existing());
       allow create: if isOwner() && isValidId(inviteKey) &&
@@ -634,7 +642,7 @@ service cloud.firestore {
     // =========================================================================
 
     match /technicians/{technicianId} {
-      allow get: if isActiveMember() && isValidId(technicianId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(technicianId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(technicianId) &&
                        incoming().keys().hasAll(['workshopId', 'name', 'roleTitle', 'skills', 'active', 'maxActiveTasks', 'createdAt', 'updatedAt']) &&
@@ -649,7 +657,7 @@ service cloud.firestore {
     }
 
     match /service_templates/{templateId} {
-      allow get: if isActiveMember() && isValidId(templateId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(templateId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(templateId) &&
                        incoming().keys().hasAll(['workshopId', 'code', 'name', 'version', 'active', 'stagesJson', 'createdAt', 'updatedAt']) &&
@@ -683,7 +691,7 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if isActiveMember() && isValidId(orderId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(orderId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(orderId) &&
                        incoming().keys().hasAll(['workshopId', 'orderNumber', 'customerName', 'status', 'totalShoes', 'archived', 'deadlineMillis', 'totalBillRp', 'amountPaidRp', 'paymentStatus', 'createdByUid', 'createdAt', 'updatedAt']) &&
@@ -714,7 +722,7 @@ service cloud.firestore {
     }
 
     match /shoes/{shoeId} {
-      allow get: if isActiveMember() && isValidId(shoeId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(shoeId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(shoeId) &&
                        incoming().keys().hasAll(['workshopId', 'orderId', 'orderNumber', 'shoeCode', 'customerName', 'brand', 'serviceCode', 'serviceName', 'templateId', 'templateVersion', 'qrPayload', 'status', 'currentStageIndex', 'totalStages', 'archived', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
@@ -756,7 +764,7 @@ service cloud.firestore {
     }
 
     match /work_assignments/{assignmentId} {
-      allow get: if isActiveMember() && isValidId(assignmentId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(assignmentId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(assignmentId) &&
                        incoming().keys().hasAll(['workshopId', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'serviceCode', 'serviceName', 'stageCode', 'stageName', 'stageOrder', 'requiredSkill', 'estimatedMinutes', 'wageSnapshotRp', 'requireQc', 'requirePhotoBefore', 'requirePhotoProcess', 'requirePhotoAfter', 'status', 'reworkCount', 'photoCount', 'archived', 'deadlineMillis', 'createdAt', 'updatedAt']) &&
@@ -773,7 +781,7 @@ service cloud.firestore {
     }
 
     match /work_photos/{photoId} {
-      allow get: if isActiveMember() && isValidId(photoId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(photoId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(photoId) &&
                        incoming().keys().hasAll(['workshopId', 'assignmentId', 'photoType', 'imageBase64', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
@@ -783,7 +791,7 @@ service cloud.firestore {
     }
 
     match /order_photos/{photoId} {
-      allow get: if isActiveMember() && isValidId(photoId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(photoId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(photoId) &&
                        incoming().keys().hasAll(['workshopId', 'orderId', 'thumbnailBase64', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
@@ -793,7 +801,7 @@ service cloud.firestore {
     }
 
     match /qc_inspections/{inspectionId} {
-      allow get: if isActiveMember() && isValidId(inspectionId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(inspectionId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(inspectionId) &&
                        incoming().keys().hasAll(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'technicianId', 'technicianName', 'inspectorId', 'inspectorUid', 'inspectorName', 'result', 'createdAt']) &&
@@ -803,7 +811,7 @@ service cloud.firestore {
     }
 
     match /stage_progress_history/{historyId} {
-      allow get: if isActiveMember() && isValidId(historyId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(historyId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(historyId) &&
                        incoming().keys().hasAll(['workshopId', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'assignmentId', 'stageCode', 'stageName', 'previousStatus', 'newStatus', 'actorUid', 'actorName', 'createdAt']) &&
@@ -817,8 +825,9 @@ service cloud.firestore {
     // =========================================================================
 
     match /technician_earnings/{earningId} {
-      allow get: if isValidId(earningId) && isWorkshop(existing()) && (
-        isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
+      allow get: if isValidId(earningId) && (
+        (isManager() && isMissingOrWorkshop()) ||
+        (isTechnician() && resource != null && isWorkshop(existing()) && existing().technicianId == myLinkedTechId())
       );
       allow list: if isWorkshop(existing()) && (
         isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
@@ -838,8 +847,9 @@ service cloud.firestore {
     }
 
     match /payrolls/{payrollId} {
-      allow get: if isValidId(payrollId) && isWorkshop(existing()) && (
-        isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
+      allow get: if isValidId(payrollId) && (
+        (isManager() && isMissingOrWorkshop()) ||
+        (isTechnician() && resource != null && isWorkshop(existing()) && existing().technicianId == myLinkedTechId())
       );
       allow list: if isWorkshop(existing()) && (
         isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
@@ -859,8 +869,9 @@ service cloud.firestore {
     }
 
     match /payroll_payments/{paymentId} {
-      allow get: if isValidId(paymentId) && isWorkshop(existing()) && (
-        isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
+      allow get: if isValidId(paymentId) && (
+        (isManager() && isMissingOrWorkshop()) ||
+        (isTechnician() && resource != null && isWorkshop(existing()) && existing().technicianId == myLinkedTechId())
       );
       allow list: if isWorkshop(existing()) && (
         isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
@@ -873,8 +884,9 @@ service cloud.firestore {
     }
 
     match /financial_adjustments/{adjustmentId} {
-      allow get: if isValidId(adjustmentId) && isWorkshop(existing()) && (
-        isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
+      allow get: if isValidId(adjustmentId) && (
+        (isManager() && isMissingOrWorkshop()) ||
+        (isTechnician() && resource != null && isWorkshop(existing()) && existing().technicianId == myLinkedTechId())
       );
       allow list: if isWorkshop(existing()) && (
         isManager() || (isTechnician() && existing().technicianId == myLinkedTechId())
@@ -891,7 +903,7 @@ service cloud.firestore {
     // =========================================================================
 
     match /archive_batches/{batchId} {
-      allow get: if isManager() && isValidId(batchId) && isWorkshop(existing());
+      allow get: if isManager() && isValidId(batchId) && isMissingOrWorkshop();
       allow list: if isManager() && isWorkshop(existing());
       allow create: if isManager() && isValidId(batchId) &&
                        incoming().keys().hasAll(['workshopId', 'periodLabel', 'startMonth', 'endMonth', 'orderCount', 'shoeCount', 'assignmentCount', 'photoCount', 'totalEarningsRp', 'totalPaidRp', 'payrollClear', 'qcClear', 'integrityHash', 'status', 'createdAt', 'updatedAt']) &&
@@ -911,7 +923,7 @@ service cloud.firestore {
     }
 
     match /audit_logs/{logId} {
-      allow get: if isManager() && isValidId(logId) && isWorkshop(existing());
+      allow get: if isManager() && isValidId(logId) && isMissingOrWorkshop();
       allow list: if isManager() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(logId) &&
                        incoming().keys().hasAll(['workshopId', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
@@ -922,12 +934,15 @@ service cloud.firestore {
     }
 
     match /system_settings/{settingId} {
-      allow get: if isActiveMember() && isValidId(settingId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(settingId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
-      allow create: if isOwner() && isValidId(settingId) &&
+      allow create: if isValidId(settingId) &&
                        incoming().keys().hasAll(['workshopId', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['workshopId', 'shopName', 'maxActiveTasksPerTech', 'orderSequence', 'biMonthlyCycleMonths', 'lastArchivePeriod', 'nextArchiveSchedule', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                       isValidSystemSettings(incoming());
+                       isValidSystemSettings(incoming()) && (
+                         isOwner() ||
+                         (isAdmin() && settingId == 'settings_default' && incoming().orderSequence <= 1)
+                       );
       allow update: if isValidId(settingId) && isValidSystemSettings(incoming()) &&
                        incoming().workshopId == existing().workshopId &&
                        incoming().createdAt == existing().createdAt && (
@@ -945,7 +960,7 @@ service cloud.firestore {
     }
 
     match /printer_receipt_settings/{settingId} {
-      allow get: if isActiveMember() && isValidId(settingId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(settingId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(settingId) &&
                        incoming().keys().hasAll(['workshopId', 'connectionType', 'paperWidthMm', 'fontSize', 'copies', 'businessName', 'updatedByUid', 'updatedAt']) &&
@@ -959,7 +974,7 @@ service cloud.firestore {
     }
 
     match /whatsapp_templates/{templateKey} {
-      allow get: if isActiveMember() && isValidId(templateKey) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(templateKey) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(templateKey) &&
                        incoming().keys().hasAll(['workshopId', 'templateKey', 'title', 'body', 'active', 'requireAdminApproval', 'updatedByUid', 'updatedAt']) &&
@@ -975,7 +990,7 @@ service cloud.firestore {
     }
 
     match /whatsapp_message_logs/{logId} {
-      allow get: if isActiveMember() && isValidId(logId) && isWorkshop(existing());
+      allow get: if isActiveMember() && isValidId(logId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(logId) &&
                        incoming().keys().hasAll(['workshopId', 'eventKey', 'orderId', 'orderNumber', 'templateKey', 'recipientPhone', 'messageBody', 'status', 'isResend', 'sentByUid', 'sentByName', 'createdAt']) &&
@@ -989,7 +1004,7 @@ service cloud.firestore {
     // =========================================================================
 
     match /owner_operating_expenses/{expenseId} {
-      allow get: if isOwner() && isValidId(expenseId) && isWorkshop(existing());
+      allow get: if isOwner() && isValidId(expenseId) && isMissingOrWorkshop();
       allow list: if isOwner() && isWorkshop(existing());
       allow create: if isOwner() && isValidId(expenseId) &&
                        incoming().keys().hasAll(['workshopId', 'expenseDateMillis', 'categoryCode', 'categoryName', 'title', 'amountRp', 'paymentMethod', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt']) &&
@@ -1006,7 +1021,7 @@ service cloud.firestore {
     }
 
     match /owner_financial_targets/{targetId} {
-      allow get: if isOwner() && isValidId(targetId) && isWorkshop(existing());
+      allow get: if isOwner() && isValidId(targetId) && isMissingOrWorkshop();
       allow list: if isOwner() && isWorkshop(existing());
       allow create: if isOwner() && isValidId(targetId) &&
                        incoming().keys().hasAll(['workshopId', 'periodLabel', 'targetMonthlyRevenueRp', 'targetContributionMarginPct', 'targetOperatingProfitMarginPct', 'maxOpexRatioPct', 'updatedByUid', 'updatedAt']) &&
@@ -1020,7 +1035,7 @@ service cloud.firestore {
     }
 
     match /financial_period_snapshots/{snapshotId} {
-      allow get: if isOwner() && isValidId(snapshotId) && isWorkshop(existing());
+      allow get: if isOwner() && isValidId(snapshotId) && isMissingOrWorkshop();
       allow list: if isOwner() && isWorkshop(existing());
       allow create: if isOwner() && isValidId(snapshotId) &&
                        incoming().keys().hasAll(['workshopId', 'periodLabel', 'periodStartMillis', 'periodEndMillis', 'recognizedRevenueRp', 'netProfitRp', 'lockedByUid', 'lockedByName', 'lockedAtMillis', 'createdAt']) &&
@@ -1030,7 +1045,7 @@ service cloud.firestore {
     }
 
     match /owner_other_financial_entries/{entryId} {
-      allow get: if isOwner() && isValidId(entryId) && isWorkshop(existing());
+      allow get: if isOwner() && isValidId(entryId) && isMissingOrWorkshop();
       allow list: if isOwner() && isWorkshop(existing());
       allow create: if isOwner() && isValidId(entryId) &&
                        incoming().keys().hasAll(['workshopId', 'entryDateMillis', 'entryType', 'title', 'amountRp', 'createdByUid', 'createdByName', 'createdAt']) &&

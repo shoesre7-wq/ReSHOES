@@ -121,7 +121,7 @@ fun OrdersScreen(
     onOpenNewOrder: () -> Unit,
     onRecordOrderPayment: (Order, Long, String, () -> Unit) -> Unit,
     onUpdateShoeFinancials: (Shoe, Long, Long, () -> Unit) -> Unit,
-    onAddPhotosToOrder: (Context, Order, List<PendingOrderPhoto>) -> Unit,
+    onAddPhotosToOrder: (Context, Order, Shoe?, List<PendingOrderPhoto>) -> Unit,
     onRecordWhatsAppLog: (
         eventKey: String,
         orderId: String,
@@ -150,24 +150,34 @@ fun OrdersScreen(
     var editingFinancialShoe by remember { mutableStateOf<Shoe?>(null) }
     var receiptDialogOrder by remember { mutableStateOf<Order?>(null) }
     var fullScreenPhotoPair by remember { mutableStateOf<Pair<OrderPhoto, String>?>(null) }
-    var targetOrderForAddPhoto by remember { mutableStateOf<Order?>(null) }
+    var targetOrderShoeForAddPhoto by remember { mutableStateOf<Pair<Order, Shoe?>?>(null) }
 
     val addPhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        val target = targetOrderForAddPhoto
-        if (uri != null && target != null) {
+        val targetPair = targetOrderShoeForAddPhoto
+        if (uri != null && targetPair != null) {
+            val (targetOrder, targetShoe) = targetPair
+            val hasExistingForTarget = uiState.orderPhotos.any { photo ->
+                photo.orderId == targetOrder.id &&
+                    (if (targetShoe != null) photo.shoeId == targetShoe.id else photo.shoeId == null)
+            }
+            val caption = if (targetShoe != null) {
+                "${targetShoe.shoeCode} ${targetShoe.brand}".trim()
+            } else {
+                "Foto Tambahan Order ${targetOrder.orderNumber}"
+            }
             val res = OrderPhotoStorage.validateAndPrepareFromUri(
                 context = context,
                 uri = uri,
-                isPrimary = uiState.orderPhotos.none { it.orderId == target.id },
-                caption = "Foto Tambahan Order ${target.orderNumber}"
+                isPrimary = !hasExistingForTarget,
+                caption = caption
             )
             if (res is OrderPhotoStorage.ValidationResult.Valid) {
-                onAddPhotosToOrder(context.applicationContext, target, listOf(res.photo))
+                onAddPhotosToOrder(context.applicationContext, targetOrder, targetShoe, listOf(res.photo))
             }
         }
-        targetOrderForAddPhoto = null
+        targetOrderShoeForAddPhoto = null
     }
 
     val displayedOrders = remember(uiState.orders, searchQuery, showArchived) {
@@ -336,58 +346,43 @@ fun OrdersScreen(
                             )
                         }
 
-                        // Order Shoe Photos Strip (with safe fallback for legacy orders)
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            if (orderPhotos.isEmpty()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    OrderPhotoThumbnailBox(photo = null, size = 48.dp)
-                                    Text(
-                                        text = "Foto kondisi awal belum tersedia (order lama)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AppColors.TextMuted
-                                    )
-                                }
-                            } else {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    items(orderPhotos, key = { it.id }) { p ->
-                                        OrderPhotoThumbnailBox(
-                                            photo = p,
-                                            size = 52.dp,
-                                            onClick = { fullScreenPhotoPair = p to order.orderNumber }
+                        // Legacy order-level photos strip (shown only when unlinked photos exist or order has zero photos)
+                        val legacyOrderPhotos = remember(orderPhotos) {
+                            orderPhotos.filter { it.shoeId == null }
+                        }
+                        if (legacyOrderPhotos.isNotEmpty() || orderPhotos.isEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                if (legacyOrderPhotos.isEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        OrderPhotoThumbnailBox(photo = null, size = 44.dp)
+                                        Text(
+                                            text = "Belum ada foto sepatu (tambahkan di tiap pasang sepatu di bawah)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AppColors.TextMuted
                                         )
                                     }
-                                }
-                            }
-                            if (uiState.isManager && !order.archived) {
-                                Spacer(Modifier.width(6.dp))
-                                IconButton(
-                                    onClick = {
-                                        targetOrderForAddPhoto = order
-                                        addPhotoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .size(AppComponentSize.MinTouchTarget)
-                                        .testTag("order_add_photo_${order.orderNumber}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AddAPhoto,
-                                        contentDescription = "Tambah foto ${order.orderNumber}",
-                                        tint = AppColors.PrimaryHover
-                                    )
+                                } else {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        items(legacyOrderPhotos, key = { it.id }) { p ->
+                                            OrderPhotoThumbnailBox(
+                                                photo = p,
+                                                size = 48.dp,
+                                                onClick = { fullScreenPhotoPair = p to order.orderNumber }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -477,60 +472,107 @@ fun OrdersScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             orderShoes.forEach { shoe ->
-                                Row(
+                                val shoePhotos = orderPhotos.filter { it.shoeId == shoe.id }
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = shoe.shoeCode,
+                                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                                    color = AppColors.TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                StatusBadge(status = shoe.status)
+                                            }
                                             Text(
-                                                text = shoe.shoeCode,
-                                                style = MaterialTheme.typography.labelLarge.tabular(),
-                                                color = AppColors.TextPrimary,
-                                                fontWeight = FontWeight.SemiBold
+                                                text = "${shoe.brand} ${shoe.model ?: ""} • ${shoe.serviceName} (v${shoe.templateVersion})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = AppColors.TextSecondary
                                             )
-                                            StatusBadge(status = shoe.status)
+                                            Text(
+                                                text = "Tahap ${shoe.currentStageIndex}/${shoe.totalStages} • Harga ${Formatters.formatRupiah(shoe.posPriceRp)} • Bahan ${Formatters.formatRupiah(shoe.directMaterialCostRp)}",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = AppColors.TextMuted
+                                            )
                                         }
-                                        Text(
-                                            text = "${shoe.brand} ${shoe.model ?: ""} • ${shoe.serviceName} (v${shoe.templateVersion})",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = AppColors.TextSecondary
-                                        )
-                                        Text(
-                                            text = "Tahap ${shoe.currentStageIndex}/${shoe.totalStages} • Harga ${Formatters.formatRupiah(shoe.posPriceRp)} • Bahan ${Formatters.formatRupiah(shoe.directMaterialCostRp)}",
-                                            style = MaterialTheme.typography.labelSmall.tabular(),
-                                            color = AppColors.TextMuted
-                                        )
-                                    }
-                                    if (uiState.isManager && !shoe.archived) {
+                                        if (uiState.isManager && !shoe.archived) {
+                                            IconButton(
+                                                onClick = {
+                                                    targetOrderShoeForAddPhoto = order to shoe
+                                                    addPhotoPickerLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .size(AppComponentSize.MinTouchTarget)
+                                                    .testTag("shoe_add_photo_${shoe.shoeCode}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AddAPhoto,
+                                                    contentDescription = "Tambah foto ${shoe.shoeCode}",
+                                                    tint = AppColors.PrimaryHover
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { editingFinancialShoe = shoe },
+                                                modifier = Modifier
+                                                    .size(AppComponentSize.MinTouchTarget)
+                                                    .testTag("shoe_edit_fin_${shoe.shoeCode}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Edit,
+                                                    contentDescription = "Edit harga & bahan ${shoe.shoeCode}",
+                                                    tint = AppColors.TextSecondary
+                                                )
+                                            }
+                                        }
                                         IconButton(
-                                            onClick = { editingFinancialShoe = shoe },
+                                            onClick = { selectedQrShoe = shoe },
                                             modifier = Modifier
                                                 .size(AppComponentSize.MinTouchTarget)
-                                                .testTag("shoe_edit_fin_${shoe.shoeCode}")
+                                                .testTag("shoe_qr_${shoe.shoeCode}")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Edit,
-                                                contentDescription = "Edit harga & bahan ${shoe.shoeCode}",
-                                                tint = AppColors.TextSecondary
+                                                imageVector = Icons.Outlined.QrCode2,
+                                                contentDescription = "Tampilkan QR ${shoe.shoeCode}",
+                                                tint = AppColors.PrimaryHover
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { selectedQrShoe = shoe },
-                                        modifier = Modifier
-                                            .size(AppComponentSize.MinTouchTarget)
-                                            .testTag("shoe_qr_${shoe.shoeCode}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.QrCode2,
-                                            contentDescription = "Tampilkan QR ${shoe.shoeCode}",
-                                            tint = AppColors.PrimaryHover
+
+                                    // Dedicated Per-Shoe Photo Strip
+                                    if (shoePhotos.isNotEmpty()) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(shoePhotos, key = { it.id }) { p ->
+                                                OrderPhotoThumbnailBox(
+                                                    photo = p,
+                                                    size = 48.dp,
+                                                    onClick = {
+                                                        fullScreenPhotoPair = p to "${order.orderNumber} • ${shoe.shoeCode}"
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Foto ${shoe.shoeCode}: belum ada foto khusus",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AppColors.TextMuted
                                         )
                                     }
                                 }
@@ -768,65 +810,10 @@ fun CreateOrderDialog(
     var selectedCatalogGroup by remember { mutableStateOf(catalogGroups.first()) }
 
     val pendingPhotos = remember { mutableStateListOf<PendingOrderPhoto>() }
-    var photoStatusText by remember { mutableStateOf("Belum diunggah (wajib min. 1 foto sepatu)") }
+    var activePhotoTargetShoeIndex by remember { mutableIntStateOf(0) }
+    var photoErrorShoeIndex by remember { mutableStateOf<Int?>(null) }
     var photoErrorText by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-
-    fun handleIncomingPhotoUri(uri: Uri) {
-        photoStatusText = "Memvalidasi foto..."
-        photoErrorText = null
-        when (
-            val res = OrderPhotoStorage.validateAndPrepareFromUri(
-                context = context,
-                uri = uri,
-                isPrimary = pendingPhotos.isEmpty(),
-                caption = "Kondisi Awal Sepatu #${pendingPhotos.size + 1}"
-            )
-        ) {
-            is OrderPhotoStorage.ValidationResult.Valid -> {
-                pendingPhotos.add(res.photo)
-                photoStatusText = "Siap (${pendingPhotos.size} foto tervalidasi)"
-                photoErrorText = null
-            }
-            is OrderPhotoStorage.ValidationResult.Invalid -> {
-                photoErrorText = res.message
-                photoStatusText = if (pendingPhotos.isEmpty()) "Gagal mengunggah foto" else "Siap (${pendingPhotos.size} foto)"
-            }
-        }
-    }
-
-    val galleryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) handleIncomingPhotoUri(uri)
-    }
-
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) {
-            handleIncomingPhotoUri(uri)
-        }
-    }
-
-    fun launchCameraForOrder() {
-        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
-        val file = File(dir, "order_cam_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        pendingCameraUri = uri
-        takePictureLauncher.launch(uri)
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            launchCameraForOrder()
-        } else {
-            photoErrorText = "Izin kamera ditolak. Silakan gunakan tombol Galeri untuk memilih foto sepatu."
-        }
-    }
 
     val shoes = remember {
         val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.DEEP_CLEAN)
@@ -847,6 +834,69 @@ fun CreateOrderDialog(
         )
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    fun handleIncomingPhotoUri(uri: Uri) {
+        val targetIdx = activePhotoTargetShoeIndex.coerceIn(0, shoes.lastIndex.coerceAtLeast(0))
+        photoErrorText = null
+        photoErrorShoeIndex = null
+        val existingForShoe = pendingPhotos.filter { it.targetShoeIndex == targetIdx }
+        val shoeBrandLabel = shoes.getOrNull(targetIdx)?.brand?.trim().orEmpty()
+        val captionPrefix = if (shoeBrandLabel.isNotBlank()) "Sepatu #${targetIdx + 1} $shoeBrandLabel" else "Sepatu #${targetIdx + 1}"
+        when (
+            val res = OrderPhotoStorage.validateAndPrepareFromUri(
+                context = context,
+                uri = uri,
+                isPrimary = existingForShoe.isEmpty(),
+                caption = "$captionPrefix - Foto #${existingForShoe.size + 1}"
+            )
+        ) {
+            is OrderPhotoStorage.ValidationResult.Valid -> {
+                pendingPhotos.add(res.photo.copy(targetShoeIndex = targetIdx))
+                photoErrorText = null
+                photoErrorShoeIndex = null
+                validationError = null
+            }
+            is OrderPhotoStorage.ValidationResult.Invalid -> {
+                photoErrorShoeIndex = targetIdx
+                photoErrorText = res.message
+            }
+        }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) handleIncomingPhotoUri(uri)
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            handleIncomingPhotoUri(uri)
+        }
+    }
+
+    fun launchCameraForShoe(shoeIdx: Int) {
+        activePhotoTargetShoeIndex = shoeIdx
+        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+        val file = File(dir, "order_cam_sh${shoeIdx}_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraForShoe(activePhotoTargetShoeIndex)
+        } else {
+            photoErrorShoeIndex = activePhotoTargetShoeIndex
+            photoErrorText = "Izin kamera ditolak. Silakan gunakan tombol Galeri untuk memilih foto sepatu."
+        }
+    }
 
     val subtotalRp = shoes.sumOf { it.posPriceRp.coerceAtLeast(0L) }
     val expressFeeRp = expressFeeText.toLongOrNull() ?: 0L
@@ -1013,7 +1063,23 @@ fun CreateOrderDialog(
                                 )
                                 if (shoes.size > 1) {
                                     IconButton(
-                                        onClick = { shoes.removeAt(idx) },
+                                        onClick = {
+                                            shoes.removeAt(idx)
+                                            // Keep per-shoe photos cleanly aligned with remaining shoe indices
+                                            pendingPhotos.removeAll { it.targetShoeIndex == idx }
+                                            for (pIdx in pendingPhotos.indices) {
+                                                val tIdx = pendingPhotos[pIdx].targetShoeIndex ?: continue
+                                                if (tIdx > idx) {
+                                                    pendingPhotos[pIdx] = pendingPhotos[pIdx].copy(targetShoeIndex = tIdx - 1)
+                                                }
+                                            }
+                                            if (photoErrorShoeIndex == idx) {
+                                                photoErrorShoeIndex = null
+                                                photoErrorText = null
+                                            } else if ((photoErrorShoeIndex ?: -1) > idx) {
+                                                photoErrorShoeIndex = (photoErrorShoeIndex ?: 1) - 1
+                                            }
+                                        },
                                         modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
@@ -1121,6 +1187,161 @@ fun CreateOrderDialog(
                                 shape = RoundedCornerShape(AppRadius.Lg),
                                 modifier = Modifier.fillMaxWidth()
                             )
+
+                            // Dedicated Per-Shoe Mandatory Photo Section
+                            val shoePhotos = pendingPhotos.filter { it.targetShoeIndex == idx }
+                            Surface(
+                                color = AppColors.SurfacePrimary,
+                                shape = RoundedCornerShape(AppRadius.Md),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (shoePhotos.isEmpty()) AppColors.Warning.copy(alpha = 0.55f)
+                                    else AppColors.Success.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Foto Sepatu #${idx + 1} (Wajib *)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = AppColors.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        StatusBadge(
+                                            status = if (shoePhotos.isEmpty()) "REWORK" else "APPROVED",
+                                            labelOverride = if (shoePhotos.isEmpty()) "Wajib" else "${shoePhotos.size} Foto"
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SecondaryButton(
+                                            text = "Kamera",
+                                            icon = Icons.Outlined.CameraAlt,
+                                            onClick = {
+                                                activePhotoTargetShoeIndex = idx
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.CAMERA
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (granted) launchCameraForShoe(idx)
+                                                else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("create_order_shoe_camera_$idx")
+                                        )
+                                        SecondaryButton(
+                                            text = "Galeri",
+                                            icon = Icons.Outlined.PhotoLibrary,
+                                            onClick = {
+                                                activePhotoTargetShoeIndex = idx
+                                                galleryPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("create_order_shoe_gallery_$idx")
+                                        )
+                                    }
+                                    if (photoErrorShoeIndex == idx && photoErrorText != null) {
+                                        Text(
+                                            text = photoErrorText!!,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AppColors.Error
+                                        )
+                                    }
+                                    if (shoePhotos.isNotEmpty()) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(shoePhotos, key = { it.localId }) { photoItem ->
+                                                val bmp = remember(photoItem.localId, photoItem.thumbnailBase64) {
+                                                    Formatters.decodeBase64ToBitmap(photoItem.thumbnailBase64)
+                                                }
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(64.dp)
+                                                            .clip(RoundedCornerShape(AppRadius.Md))
+                                                            .background(AppColors.SurfaceSecondary)
+                                                            .border(
+                                                                width = if (photoItem.isPrimary) 2.dp else 1.dp,
+                                                                color = if (photoItem.isPrimary) AppColors.Primary else AppColors.BorderDefault,
+                                                                shape = RoundedCornerShape(AppRadius.Md)
+                                                            )
+                                                    ) {
+                                                        if (bmp != null) {
+                                                            Image(
+                                                                bitmap = bmp.asImageBitmap(),
+                                                                contentDescription = photoItem.caption,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                val wasPrimary = photoItem.isPrimary
+                                                                pendingPhotos.removeAll { it.localId == photoItem.localId }
+                                                                if (wasPrimary) {
+                                                                    val nextIdx = pendingPhotos.indexOfFirst { it.targetShoeIndex == idx }
+                                                                    if (nextIdx >= 0) {
+                                                                        pendingPhotos[nextIdx] = pendingPhotos[nextIdx].copy(isPrimary = true)
+                                                                    }
+                                                                }
+                                                            },
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .size(22.dp)
+                                                                .background(AppColors.Background.copy(alpha = 0.78f), CircleShape)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Close,
+                                                                contentDescription = "Hapus foto",
+                                                                tint = AppColors.Error,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier
+                                                            .clickable {
+                                                                for (pIdx in pendingPhotos.indices) {
+                                                                    if (pendingPhotos[pIdx].targetShoeIndex == idx) {
+                                                                        pendingPhotos[pIdx] = pendingPhotos[pIdx].copy(
+                                                                            isPrimary = pendingPhotos[pIdx].localId == photoItem.localId
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            .padding(top = 2.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (photoItem.isPrimary) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                                                            contentDescription = "Jadikan foto utama sepatu #${idx + 1}",
+                                                            tint = if (photoItem.isPrimary) AppColors.Warning else AppColors.TextMuted,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(Modifier.width(2.dp))
+                                                        Text(
+                                                            text = if (photoItem.isPrimary) "Utama" else "Pilih",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 10.sp,
+                                                            color = if (photoItem.isPrimary) AppColors.PrimaryHover else AppColors.TextMuted
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1233,162 +1454,49 @@ fun CreateOrderDialog(
 
                 HorizontalDivider(color = AppColors.DividerSubtle)
 
-                // Mandatory Shoe Photo Section (Camera + Zero-Permission Photo Picker)
+                // Per-Shoe Photo Readiness Summary Strip
+                val shoesWithPhotosCount = shoes.indices.count { sIdx ->
+                    pendingPhotos.any { it.targetShoeIndex == sIdx }
+                }
+                val allShoesHavePhotos = shoes.isNotEmpty() && shoesWithPhotosCount == shoes.size
                 Surface(
                     color = AppColors.SurfaceSecondary,
-                    shape = RoundedCornerShape(AppRadius.Card),
+                    shape = RoundedCornerShape(AppRadius.Md),
                     border = BorderStroke(
                         1.dp,
-                        if (pendingPhotos.isEmpty()) AppColors.Warning.copy(alpha = 0.55f) else AppColors.Success.copy(alpha = 0.45f)
+                        if (allShoesHavePhotos) AppColors.Success.copy(alpha = 0.45f)
+                        else AppColors.Warning.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Foto Sepatu (Wajib *)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AppColors.TextPrimary
+                                text = "Dokumentasi Per Pasang Sepatu",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AppColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            StatusBadge(
-                                status = if (pendingPhotos.isEmpty()) "REWORK" else "APPROVED",
-                                labelOverride = if (pendingPhotos.isEmpty()) "Wajib" else "${pendingPhotos.size} Foto"
-                            )
-                        }
-                        Text(
-                            text = photoStatusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (pendingPhotos.isEmpty()) AppColors.Warning else AppColors.Success
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SecondaryButton(
-                                text = "Kamera",
-                                icon = Icons.Outlined.CameraAlt,
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) launchCameraForOrder()
-                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("create_order_camera_button")
-                            )
-                            SecondaryButton(
-                                text = "Galeri",
-                                icon = Icons.Outlined.PhotoLibrary,
-                                onClick = {
-                                    galleryPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("create_order_gallery_button")
-                            )
-                        }
-                        if (photoErrorText != null) {
                             Text(
-                                text = photoErrorText!!,
+                                text = if (allShoesHavePhotos) {
+                                    "Semua ${shoes.size} pasang sepatu sudah memiliki foto (${pendingPhotos.size} foto total)."
+                                } else {
+                                    "Baru $shoesWithPhotosCount dari ${shoes.size} pasang sepatu yang memiliki foto. Unggah foto pada tiap kartu sepatu di atas."
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.Error
+                                color = if (allShoesHavePhotos) AppColors.Success else AppColors.Warning
                             )
                         }
-                        if (pendingPhotos.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(pendingPhotos, key = { it.localId }) { item ->
-                                    val bmp = remember(item.localId, item.thumbnailBase64) {
-                                        Formatters.decodeBase64ToBitmap(item.thumbnailBase64)
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(72.dp)
-                                                .clip(RoundedCornerShape(AppRadius.Md))
-                                                .background(AppColors.SurfacePrimary)
-                                                .border(
-                                                    width = if (item.isPrimary) 2.dp else 1.dp,
-                                                    color = if (item.isPrimary) AppColors.Primary else AppColors.BorderDefault,
-                                                    shape = RoundedCornerShape(AppRadius.Md)
-                                                )
-                                        ) {
-                                            if (bmp != null) {
-                                                Image(
-                                                    bitmap = bmp.asImageBitmap(),
-                                                    contentDescription = item.caption,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    val wasPrimary = item.isPrimary
-                                                    pendingPhotos.removeAll { it.localId == item.localId }
-                                                    if (wasPrimary && pendingPhotos.isNotEmpty()) {
-                                                        pendingPhotos[0] = pendingPhotos[0].copy(isPrimary = true)
-                                                    }
-                                                    photoStatusText = if (pendingPhotos.isEmpty()) {
-                                                        "Belum diunggah (wajib min. 1 foto sepatu)"
-                                                    } else {
-                                                        "Siap (${pendingPhotos.size} foto tervalidasi)"
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(24.dp)
-                                                    .background(AppColors.Background.copy(alpha = 0.78f), CircleShape)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = "Hapus foto",
-                                                    tint = AppColors.Error,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    for (i in pendingPhotos.indices) {
-                                                        pendingPhotos[i] = pendingPhotos[i].copy(
-                                                            isPrimary = pendingPhotos[i].localId == item.localId
-                                                        )
-                                                    }
-                                                }
-                                                .padding(top = 2.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (item.isPrimary) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                                                contentDescription = "Jadikan foto utama",
-                                                tint = if (item.isPrimary) AppColors.Warning else AppColors.TextMuted,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Spacer(Modifier.width(2.dp))
-                                            Text(
-                                                text = if (item.isPrimary) "Utama" else "Pilih",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontSize = 10.sp,
-                                                color = if (item.isPrimary) AppColors.PrimaryHover else AppColors.TextMuted
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Text(
-                            text = "Format: JPG/PNG/WebP • Maks 5 MB/foto • Disimpan aman di penyimpanan privat aplikasi.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AppColors.TextMuted
+                        Spacer(Modifier.width(8.dp))
+                        StatusBadge(
+                            status = if (allShoesHavePhotos) "APPROVED" else "REWORK",
+                            labelOverride = "$shoesWithPhotosCount/${shoes.size}"
                         )
                     }
                 }
@@ -1415,8 +1523,12 @@ fun CreateOrderDialog(
                         validationError = "Merk untuk setiap sepatu wajib diisi."
                         return@PrimaryButton
                     }
-                    if (pendingPhotos.isEmpty()) {
-                        validationError = "Minimal 1 foto kondisi awal sepatu wajib diunggah sebelum menyimpan order."
+                    val missingPhotoShoeIdx = shoes.indices.firstOrNull { sIdx ->
+                        pendingPhotos.none { it.targetShoeIndex == sIdx }
+                    }
+                    if (missingPhotoShoeIdx != null) {
+                        val brandLabel = shoes[missingPhotoShoeIdx].brand.trim().ifBlank { "Sepatu #${missingPhotoShoeIdx + 1}" }
+                        validationError = "Sepatu #${missingPhotoShoeIdx + 1} ($brandLabel) wajib memiliki minimal 1 foto tersendiri."
                         return@PrimaryButton
                     }
                     val deadlineMillis = System.currentTimeMillis() + deadlineDays * 24L * 3600L * 1000L

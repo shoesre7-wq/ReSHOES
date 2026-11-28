@@ -628,8 +628,8 @@ private fun AuthenticatedReShoesWorkspace(
                                 onUpdateShoeFinancials = { shoe, price, materialCost, onDone ->
                                     viewModel.updateShoeFinancials(shoe, price, materialCost, onDone)
                                 },
-                                onAddPhotosToOrder = { ctx, order, photos ->
-                                    viewModel.addPhotosToOrder(ctx, order, null, photos)
+                                onAddPhotosToOrder = { ctx, order, shoe, photos ->
+                                    viewModel.addPhotosToOrder(ctx, order, shoe?.id, photos)
                                 },
                                 onRecordWhatsAppLog = { eventKey, orderId, orderNumber, shoeId, stageCode, templateKey, recipientPhone, messageBody, attachmentPath, status, isResend, errorMessage, toastMessage ->
                                     viewModel.recordWhatsAppMessageLog(

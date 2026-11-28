@@ -73,7 +73,18 @@ class FirestoreOperationalWrites(
             require(customerName.isNotBlank()) { "Nama pelanggan wajib diisi." }
             require(shoeInputs.isNotEmpty()) { "Minimal 1 pasang sepatu wajib ditambahkan." }
             require(initialPhotos.isNotEmpty()) {
-                "Minimal 1 foto kondisi awal sepatu wajib dilampirkan sebelum menyimpan order."
+                "Minimal 1 foto kondisi awal wajib dilampirkan untuk setiap pasang sepatu."
+            }
+            if (shoeInputs.size > 1 || initialPhotos.any { it.targetShoeIndex != null }) {
+                val missingShoeIndex = shoeInputs.indices.firstOrNull { idx ->
+                    initialPhotos.none { it.targetShoeIndex == idx }
+                }
+                if (missingShoeIndex != null) {
+                    val shoeLabel = shoeInputs[missingShoeIndex].brand.trim().ifBlank { "Sepatu #${missingShoeIndex + 1}" }
+                    throw IllegalArgumentException(
+                        "Sepatu #${missingShoeIndex + 1} ($shoeLabel) wajib memiliki minimal 1 foto tersendiri."
+                    )
+                }
             }
             require(appContext != null) { "Penyimpanan foto perangkat tidak tersedia." }
 
@@ -91,10 +102,13 @@ class FirestoreOperationalWrites(
 
             val orderId = central.newCloudId("ord")
             val shoeIds = shoeInputs.map { central.newCloudId("sh") }
-            val hasExplicitPrimary = initialPhotos.any { it.isPrimary }
+            val explicitPrimaryByShoeIdx = initialPhotos
+                .groupBy { it.targetShoeIndex ?: 0 }
+                .mapValues { (_, list) -> list.any { it.isPrimary } }
+            val firstPhotoIdxByShoeIdx = mutableMapOf<Int, Boolean>()
 
             // Persist local full-resolution files first; clean up if Firestore transaction fails
-            val preparedPhotos = initialPhotos.mapIndexed { photoIdx, pending ->
+            val preparedPhotos = initialPhotos.map { pending ->
                 require(pending.thumbnailBase64.length in 10..450_000) {
                     "Ukuran thumbnail foto melebihi batas sinkronisasi cloud (maks 450 KB)."
                 }
@@ -106,7 +120,11 @@ class FirestoreOperationalWrites(
                     jpegBytes = pending.jpegBytes
                 )
                 writtenFiles.add(File(savedPath))
-                val targetShoeId = pending.targetShoeIndex?.let { shoeIds.getOrNull(it) } ?: shoeIds.firstOrNull()
+                val resolvedShoeIdx = (pending.targetShoeIndex ?: 0).coerceIn(0, shoeIds.lastIndex)
+                val targetShoeId = shoeIds[resolvedShoeIdx]
+                val hasExplicitPrimaryForShoe = explicitPrimaryByShoeIdx[resolvedShoeIdx] == true
+                val isFirstForShoe = firstPhotoIdxByShoeIdx.put(resolvedShoeIdx, true) == null
+                val isPrimaryForShoe = if (hasExplicitPrimaryForShoe) pending.isPrimary else isFirstForShoe
                 Pair(
                     photoId,
                     compactMap(
@@ -118,8 +136,8 @@ class FirestoreOperationalWrites(
                         "mimeType" to pending.mimeType.take(50),
                         "fileSizeBytes" to pending.fileSizeBytes.coerceAtLeast(0L),
                         "docType" to OrderPhotoDocType.INITIAL_CONDITION.name,
-                        "isPrimary" to if (hasExplicitPrimary) pending.isPrimary else (photoIdx == 0),
-                        "caption" to pending.caption.trim().take(200).ifBlank { "Kondisi Awal" },
+                        "isPrimary" to isPrimaryForShoe,
+                        "caption" to pending.caption.trim().take(200).ifBlank { "Sepatu #${resolvedShoeIdx + 1} - Kondisi Awal" },
                         "uploadedByUid" to uid,
                         "uploadedByName" to actor.displayName.take(80),
                         "createdAt" to FieldValue.serverTimestamp()

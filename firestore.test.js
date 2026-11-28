@@ -637,3 +637,175 @@ test("Technician reads ONLY own earnings; Audit logs are strictly immutable; fut
     })
   );
 });
+
+// =========================================================================
+// 8. COLD-START OWNER EMPTY DB BOOTSTRAP & MULTI-SHOE PER-SHOE PHOTO ORDER
+// =========================================================================
+
+test("Cold-start Owner reads non-existent settings and creates multi-shoe order with per-shoe photos", async () => {
+  const ts = pastDate(3000);
+  const oDb = ownerDb();
+  const outDb = outsiderDb();
+
+  // Outsider still cannot get non-existent settings
+  await assertFails(
+    outDb.collection("system_settings").doc("settings_default").get()
+  );
+
+  // Bootstrapped Owner can get non-existent docs before seeding
+  const emptySettings = await assertSucceeds(
+    oDb.collection("system_settings").doc("settings_default").get()
+  );
+  if (emptySettings.exists) {
+    throw new Error("Expected empty database on cold start");
+  }
+  await assertSucceeds(
+    oDb.collection("printer_receipt_settings").doc("default_printer_receipt").get()
+  );
+  await assertSucceeds(
+    oDb.collection("owner_financial_targets").doc("target_default").get()
+  );
+
+  // Owner self-registers membership
+  await assertSucceeds(
+    oDb.collection("workshop_members").doc(OWNER_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: OWNER_UID,
+      email: OWNER_EMAIL,
+      displayName: "Owner ReShoes",
+      role: "OWNER",
+      slotCode: "OWNER",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Real Firestore transaction: creates settings_default + order + 2 shoes + 2 assignments + 2 per-shoe photos + audit log
+  await assertSucceeds(
+    oDb.runTransaction(async (tx) => {
+      const settingsRef = oDb.collection("system_settings").doc("settings_default");
+      const snap = await tx.get(settingsRef);
+      const nextSeq = snap.exists ? (snap.data().orderSequence || 0) + 1 : 1;
+
+      tx.set(settingsRef, {
+        workshopId: WORKSHOP_ID,
+        shopName: "ReShoes Shoecare",
+        maxActiveTasksPerTech: 3,
+        orderSequence: nextSeq,
+        biMonthlyCycleMonths: 2,
+        nextArchiveSchedule: "Jan-Feb 2027",
+        updatedByUid: OWNER_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+
+      tx.set(oDb.collection("orders").doc("ord_cold_01"), {
+        workshopId: WORKSHOP_ID,
+        orderNumber: "ORD-0001",
+        customerName: "Budi Santoso",
+        status: "OPEN",
+        totalShoes: 2,
+        archived: false,
+        deadlineMillis: Date.now() + 86400000,
+        posSubtotalRp: 120000,
+        expressFeeRp: 0,
+        deliveryFeeRp: 0,
+        discountRp: 0,
+        totalBillRp: 120000,
+        downPaymentRp: 60000,
+        amountPaidRp: 60000,
+        paymentStatus: "DP",
+        paymentMethod: "QRIS",
+        orderSource: "POS_COUNTER",
+        createdByUid: OWNER_UID,
+        updatedByUid: OWNER_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+
+      ["sh_cold_01", "sh_cold_02"].forEach((shoeId, idx) => {
+        tx.set(oDb.collection("shoes").doc(shoeId), {
+          workshopId: WORKSHOP_ID,
+          orderId: "ord_cold_01",
+          orderNumber: "ORD-0001",
+          shoeCode: `RS-0001-0${idx + 1}`,
+          customerName: "Budi Santoso",
+          brand: idx === 0 ? "Nike" : "Adidas",
+          serviceCode: "DEEP_CLEAN",
+          serviceName: "Deep Clean",
+          templateId: "tpl_deep_clean",
+          templateVersion: 1,
+          qrPayload: `RESHOES|ORD-0001|RS-0001-0${idx + 1}|DEEP_CLEAN`,
+          status: "WAITING",
+          currentStageIndex: 0,
+          totalStages: 1,
+          archived: false,
+          deadlineMillis: Date.now() + 86400000,
+          posPriceRp: 60000,
+          directMaterialCostRp: 8000,
+          updatedByUid: OWNER_UID,
+          createdAt: ts,
+          updatedAt: ts,
+        });
+
+        tx.set(oDb.collection("work_assignments").doc(`asg_cold_0${idx + 1}`), {
+          workshopId: WORKSHOP_ID,
+          orderId: "ord_cold_01",
+          orderNumber: "ORD-0001",
+          shoeId,
+          shoeCode: `RS-0001-0${idx + 1}`,
+          serviceCode: "DEEP_CLEAN",
+          serviceName: "Deep Clean",
+          stageCode: "INSPECTION",
+          stageName: "Inspection",
+          stageOrder: 0,
+          requiredSkill: "DEEP_CLEAN",
+          estimatedMinutes: 10,
+          wageSnapshotRp: 2000,
+          requireQc: false,
+          requirePhotoBefore: true,
+          requirePhotoProcess: false,
+          requirePhotoAfter: false,
+          status: "WAITING",
+          reworkCount: 0,
+          photoCount: 0,
+          archived: false,
+          deadlineMillis: Date.now() + 86400000,
+          updatedByUid: OWNER_UID,
+          createdAt: ts,
+          updatedAt: ts,
+        });
+
+        tx.set(oDb.collection("order_photos").doc(`oph_cold_0${idx + 1}`), {
+          workshopId: WORKSHOP_ID,
+          orderId: "ord_cold_01",
+          shoeId,
+          filePath: `/data/user/0/com.aistudio.reshoestech.krmvqz/files/order_photos/ord_cold_01_oph_cold_0${idx + 1}.jpg`,
+          thumbnailBase64: "dGVzdF90aHVtYm5haWxfYmFzZTY0X2RhdGE=",
+          mimeType: "image/jpeg",
+          fileSizeBytes: 12345,
+          docType: "INITIAL_CONDITION",
+          isPrimary: true,
+          caption: `Sepatu #${idx + 1} Kondisi Awal`,
+          uploadedByUid: OWNER_UID,
+          uploadedByName: "Owner ReShoes",
+          createdAt: ts,
+        });
+      });
+
+      tx.set(oDb.collection("audit_logs").doc("log_cold_01"), {
+        workshopId: WORKSHOP_ID,
+        actorUid: OWNER_UID,
+        actorName: "Owner ReShoes",
+        actorRole: "OWNER",
+        action: "ORDER_CREATED",
+        entityType: "orders",
+        entityId: "ord_cold_01",
+        details: "Order POS ORD-0001 untuk Budi Santoso (2 sepatu, 2 foto per sepatu)",
+        createdAt: ts,
+      });
+    })
+  );
+});
+

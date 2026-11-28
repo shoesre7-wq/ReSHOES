@@ -214,7 +214,12 @@ fun TasksScreen(
     if (selectedAssignment != null) {
         val taskPhotos = uiState.photos.filter { it.assignmentId == selectedAssignment.id }
         val orderRefPhotos = uiState.orderPhotos.filter { it.orderId == selectedAssignment.orderId }
-        val primaryOrderPhoto = orderRefPhotos.firstOrNull { it.isPrimary } ?: orderRefPhotos.firstOrNull()
+        val shoeRefPhotos = orderRefPhotos.filter { it.shoeId == selectedAssignment.shoeId }
+        val primaryOrderPhoto = shoeRefPhotos.firstOrNull { it.isPrimary }
+            ?: shoeRefPhotos.firstOrNull()
+            ?: orderRefPhotos.firstOrNull { it.shoeId == null && it.isPrimary }
+            ?: orderRefPhotos.firstOrNull { it.shoeId == null }
+            ?: orderRefPhotos.firstOrNull()
         val shoeHistory = uiState.stageProgressHistory.filter { it.shoeId == selectedAssignment.shoeId }
         TaskDetailDialog(
             assignment = selectedAssignment,
@@ -240,7 +245,7 @@ fun TasksScreen(
             },
             onPhotoClick = { previewPhoto = it },
             onOrderPhotoClick = { photo ->
-                previewOrderPhoto = photo to selectedAssignment.orderNumber
+                previewOrderPhoto = photo to "${selectedAssignment.orderNumber} • ${selectedAssignment.shoeCode}"
             },
             onOpenStageWhatsApp = {
                 stageWhatsAppAssignment = selectedAssignment

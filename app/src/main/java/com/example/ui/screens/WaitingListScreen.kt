@@ -149,8 +149,11 @@ fun WaitingListScreen(
                     val parentOrder = ordersById[item.orderId]
                     val parentShoe = shoesById[item.shoeId]
                     val orderPhotos = photosByOrderId[item.orderId].orEmpty()
-                    val primaryPhoto = orderPhotos.firstOrNull { it.isPrimary }
-                        ?: orderPhotos.firstOrNull { it.shoeId == item.shoeId }
+                    val shoePhotos = orderPhotos.filter { it.shoeId == item.shoeId }
+                    val primaryPhoto = shoePhotos.firstOrNull { it.isPrimary }
+                        ?: shoePhotos.firstOrNull()
+                        ?: orderPhotos.firstOrNull { it.shoeId == null && it.isPrimary }
+                        ?: orderPhotos.firstOrNull { it.shoeId == null }
                         ?: orderPhotos.firstOrNull()
                     WaitingAssignmentCard(
                         assignment = item,
@@ -158,7 +161,7 @@ fun WaitingListScreen(
                         entryDateMillis = parentOrder?.createdAt ?: item.createdAt,
                         primaryPhoto = primaryPhoto,
                         onPhotoClick = { photo ->
-                            previewPhotoPair = photo to item.orderNumber
+                            previewPhotoPair = photo to "${item.orderNumber} • ${item.shoeCode}"
                         },
                         onClaimClick = {
                             val myTech = uiState.currentTechnician
