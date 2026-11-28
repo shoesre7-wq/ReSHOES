@@ -11,6 +11,18 @@ enum class OrderPhotoDocType(val labelId: String) {
     }
 }
 
+enum class PhotoUploadStatus(val labelId: String) {
+    PENDING("Menunggu Upload"),
+    UPLOADING("Mengunggah..."),
+    UPLOADED("Tersimpan"),
+    FAILED("Gagal Upload");
+
+    companion object {
+        fun safeFrom(raw: String?): PhotoUploadStatus =
+            entries.firstOrNull { it.name == raw } ?: UPLOADED
+    }
+}
+
 data class OrderPhoto(
     val id: String = "",
     val orderId: String = "",
@@ -24,11 +36,22 @@ data class OrderPhoto(
     val caption: String? = null,
     val uploadedById: String = "",
     val uploadedByName: String = "",
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    // Additive Firebase Storage & async upload metadata (defaults preserve legacy Base64 records)
+    val storagePath: String? = null,
+    val downloadUrl: String? = null,
+    val thumbnailPath: String? = null,
+    val thumbnailUrl: String? = null,
+    val uploadStatus: String = PhotoUploadStatus.UPLOADED.name,
+    val uploadError: String? = null
+) {
+    val uploadStatusEnum: PhotoUploadStatus get() = PhotoUploadStatus.safeFrom(uploadStatus)
+    val isFailedUpload: Boolean get() = uploadStatusEnum == PhotoUploadStatus.FAILED
+    val isUploading: Boolean get() = uploadStatusEnum == PhotoUploadStatus.PENDING || uploadStatusEnum == PhotoUploadStatus.UPLOADING
+}
 
 /**
- * Validated in-memory photo attachment waiting to be atomically persisted with a new POS order.
+ * Validated in-memory photo attachment waiting to be persisted and uploaded asynchronously to Firebase Storage.
  */
 data class PendingOrderPhoto(
     val localId: String,
@@ -38,7 +61,8 @@ data class PendingOrderPhoto(
     val fileSizeBytes: Long,
     val isPrimary: Boolean = false,
     val caption: String = "Kondisi Awal Sepatu",
-    val targetShoeIndex: Int? = null
+    val targetShoeIndex: Int? = null,
+    val thumbnailBytes: ByteArray = ByteArray(0)
 )
 
 enum class PrinterConnectionType(val labelId: String, val description: String) {

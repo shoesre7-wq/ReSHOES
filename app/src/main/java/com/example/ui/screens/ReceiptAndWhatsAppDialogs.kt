@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +48,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,80 +98,169 @@ import com.example.util.OrderPhotoStorage
 import com.example.util.ReceiptPrintService
 import com.example.util.WhatsAppService
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
- * Reusable thumbnail component for POS Order shoe photos.
- * Shows real compressed thumbnail or an honest "Foto belum tersedia" fallback for legacy orders.
+ * Reusable lazy-loading thumbnail component for POS Order shoe photos.
+ * Prioritizes Firebase Storage thumbnail URL -> local staged file -> full download URL -> legacy Base64 fallback.
+ * Displays live async upload progress and a retry overlay if upload failed.
  */
 @Composable
 fun OrderPhotoThumbnailBox(
     photo: OrderPhoto?,
     size: Dp = 68.dp,
     onClick: (() -> Unit)? = null,
+    onRetryUpload: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bmp = remember(photo?.id, photo?.thumbnailBase64) {
-        photo?.thumbnailBase64?.takeIf { it.isNotBlank() }?.let { Formatters.decodeBase64ToBitmap(it) }
+    val context = LocalContext.current
+    val remoteOrFileModel: Any? = remember(photo?.id, photo?.thumbnailUrl, photo?.filePath, photo?.downloadUrl) {
+        when {
+            photo == null -> null
+            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
+            photo.filePath.isNotBlank() && File(photo.filePath).exists() -> File(photo.filePath)
+            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
+            else -> null
+        }
+    }
+    val legacyBmp = remember(photo?.id, photo?.thumbnailBase64, remoteOrFileModel) {
+        if (remoteOrFileModel != null) null
+        else photo?.thumbnailBase64?.takeIf { it.isNotBlank() }?.let { Formatters.decodeBase64ToBitmap(it) }
     }
     val shape = RoundedCornerShape(AppRadius.Md)
+    val borderColor = when {
+        photo?.isFailedUpload == true -> AppColors.Error
+        photo != null -> AppColors.BorderStrong
+        else -> AppColors.BorderDefault
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(AppColors.SurfaceSecondary)
-            .border(1.dp, if (photo != null) AppColors.BorderStrong else AppColors.BorderDefault, shape)
+            .border(1.dp, borderColor, shape)
             .then(
-                if (onClick != null && photo != null) Modifier.clickable(onClick = onClick) else Modifier
+                when {
+                    photo?.isFailedUpload == true && onRetryUpload != null -> Modifier.clickable(onClick = onRetryUpload)
+                    onClick != null && photo != null -> Modifier.clickable(onClick = onClick)
+                    else -> Modifier
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (bmp != null) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = photo?.caption ?: "Foto sepatu order",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (photo?.isPrimary == true) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(AppColors.Background.copy(alpha = 0.72f))
-                        .padding(vertical = 2.dp),
-                    contentAlignment = Alignment.Center
+        when {
+            remoteOrFileModel != null -> {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(remoteOrFileModel)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = photo?.caption ?: "Foto sepatu order",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            legacyBmp != null -> {
+                Image(
+                    bitmap = legacyBmp.asImageBitmap(),
+                    contentDescription = photo?.caption ?: "Foto sepatu order",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(4.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.HideImage,
+                        contentDescription = "Foto belum tersedia",
+                        tint = AppColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Utama",
+                        text = if (photo?.isUploading == true) "Mengunggah" else "Belum ada foto",
                         style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.PrimaryHover,
+                        color = AppColors.TextMuted,
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        lineHeight = 11.sp
                     )
                 }
             }
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(4.dp)
+        }
+
+        // Async Upload Status Overlays
+        if (photo?.isUploading == true) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.Background.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.6.dp,
+                    color = AppColors.PrimaryHover
+                )
+            }
+        } else if (photo?.isFailedUpload == true) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AppColors.Background.copy(alpha = 0.52f)),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.HideImage,
-                    contentDescription = "Foto belum tersedia",
-                    tint = AppColors.TextMuted,
-                    modifier = Modifier.size(18.dp)
+                    imageVector = if (onRetryUpload != null) Icons.Outlined.Refresh else Icons.Outlined.ErrorOutline,
+                    contentDescription = "Upload foto gagal, ketuk coba lagi",
+                    tint = AppColors.Error,
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.height(2.dp))
+            }
+        }
+
+        if (photo?.isFailedUpload == true) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(AppColors.ErrorContainer.copy(alpha = 0.92f))
+                    .padding(vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = "Belum ada foto",
+                    text = if (onRetryUpload != null) "Coba Lagi" else "Gagal",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextMuted,
+                    color = AppColors.Error,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        } else if (photo?.isPrimary == true && (remoteOrFileModel != null || legacyBmp != null)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(AppColors.Background.copy(alpha = 0.72f))
+                    .padding(vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Utama",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.PrimaryHover,
                     fontSize = 9.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    lineHeight = 11.sp
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
@@ -178,10 +271,22 @@ fun OrderPhotoThumbnailBox(
 fun OrderPhotoFullScreenDialog(
     photo: OrderPhoto,
     orderNumber: String? = null,
+    onRetryUpload: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val bmp = remember(photo.id, photo.filePath, photo.thumbnailBase64) {
-        OrderPhotoStorage.decodeFullPhotoBitmap(photo.filePath, photo.thumbnailBase64)
+    val context = LocalContext.current
+    // Full-resolution photo is loaded ONLY when the user opens this full-screen dialog
+    val fullModel: Any? = remember(photo.id, photo.downloadUrl, photo.filePath, photo.thumbnailUrl) {
+        when {
+            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
+            photo.filePath.isNotBlank() && File(photo.filePath).exists() -> File(photo.filePath)
+            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
+            else -> null
+        }
+    }
+    val legacyBmp = remember(photo.id, photo.filePath, photo.thumbnailBase64, fullModel) {
+        if (fullModel != null) null
+        else OrderPhotoStorage.decodeFullPhotoBitmap(photo.filePath, photo.thumbnailBase64)
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -216,41 +321,60 @@ fun OrderPhotoFullScreenDialog(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = photo.caption ?: "Foto sepatu order",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(420.dp)
-                            .clip(RoundedCornerShape(AppRadius.Modal))
-                            .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
-                    )
-                } else {
-                    Surface(
-                        color = AppColors.SurfaceSecondary,
-                        shape = RoundedCornerShape(AppRadius.Card),
-                        border = BorderStroke(1.dp, AppColors.BorderDefault),
-                        modifier = Modifier.padding(AppSpacing.Lg)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(AppSpacing.Lg),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                when {
+                    fullModel != null -> {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(fullModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = photo.caption ?: "Foto sepatu order",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(AppRadius.Modal))
+                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                        )
+                    }
+                    legacyBmp != null -> {
+                        Image(
+                            bitmap = legacyBmp.asImageBitmap(),
+                            contentDescription = photo.caption ?: "Foto sepatu order",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(AppRadius.Modal))
+                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                        )
+                    }
+                    else -> {
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Card),
+                            border = BorderStroke(1.dp, AppColors.BorderDefault),
+                            modifier = Modifier.padding(AppSpacing.Lg)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.HideImage,
-                                contentDescription = "File foto tidak ditemukan",
-                                tint = AppColors.TextMuted,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "File foto tidak tersedia di penyimpanan perangkat.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppColors.TextSecondary,
-                                textAlign = TextAlign.Center
-                            )
+                            Column(
+                                modifier = Modifier.padding(AppSpacing.Lg),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HideImage,
+                                    contentDescription = "File foto tidak ditemukan",
+                                    tint = AppColors.TextMuted,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = if (photo.isUploading) "Foto sedang diunggah ke Firebase Storage..."
+                                    else "File foto belum tersedia di server maupun perangkat.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -273,12 +397,40 @@ fun OrderPhotoFullScreenDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 val kb = (photo.fileSizeBytes / 1024L).coerceAtLeast(1L)
+                val statusLabel = when {
+                    photo.isUploading -> "Mengunggah..."
+                    photo.isFailedUpload -> "Upload Gagal"
+                    else -> "Tersimpan di Cloud"
+                }
                 Text(
-                    text = "Diunggah ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • ${kb} KB",
+                    text = "Diunggah ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • ${kb} KB • $statusLabel",
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = AppColors.TextMuted,
+                    color = if (photo.isFailedUpload) AppColors.Error else AppColors.TextMuted,
                     textAlign = TextAlign.Center
                 )
+                if (photo.isFailedUpload) {
+                    if (!photo.uploadError.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = photo.uploadError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.Error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (onRetryUpload != null) {
+                        Spacer(Modifier.height(10.dp))
+                        PrimaryButton(
+                            text = "Coba Lagi Upload",
+                            icon = Icons.Outlined.Refresh,
+                            onClick = {
+                                onRetryUpload()
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("order_photo_retry_button")
+                        )
+                    }
+                }
             }
         }
     }
@@ -308,6 +460,7 @@ fun OrderReceiptAndWhatsAppDialog(
         errorMessage: String?,
         toastMessage: String?
     ) -> Unit,
+    onRetryOrderPhoto: ((OrderPhoto) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -400,7 +553,8 @@ fun OrderReceiptAndWhatsAppDialog(
                             OrderPhotoThumbnailBox(
                                 photo = p,
                                 size = 60.dp,
-                                onClick = { fullScreenPhoto = p }
+                                onClick = { fullScreenPhoto = p },
+                                onRetryUpload = onRetryOrderPhoto?.let { retry -> { retry(p) } }
                             )
                         }
                     }
@@ -691,6 +845,7 @@ fun OrderReceiptAndWhatsAppDialog(
         OrderPhotoFullScreenDialog(
             photo = photo,
             orderNumber = order.orderNumber,
+            onRetryUpload = onRetryOrderPhoto?.let { retry -> { retry(photo) } },
             onDismiss = { fullScreenPhoto = null }
         )
     }

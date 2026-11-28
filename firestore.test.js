@@ -18,6 +18,10 @@ const TECH1_UID = "uid_tech_01";
 const TECH1_EMAIL = "tech1@reshoes.id";
 const TECH2_UID = "uid_tech_02";
 const TECH2_EMAIL = "tech2@reshoes.id";
+const TECH3_UID = "uid_tech_03";
+const TECH3_EMAIL = "tech3@reshoes.id";
+const TECH4_UID = "uid_tech_04";
+const TECH4_EMAIL = "tech4@reshoes.id";
 const OUTSIDER_UID = "uid_outsider_99";
 const OUTSIDER_EMAIL = "random@outsider.com";
 
@@ -71,6 +75,24 @@ function tech2Db() {
   return testEnv
     .authenticatedContext(TECH2_UID, {
       email: TECH2_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function tech3Db() {
+  return testEnv
+    .authenticatedContext(TECH3_UID, {
+      email: TECH3_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+}
+
+function tech4Db() {
+  return testEnv
+    .authenticatedContext(TECH4_UID, {
+      email: TECH4_EMAIL,
       email_verified: true,
     })
     .firestore();
@@ -131,6 +153,30 @@ async function seedSixAccountRoster() {
       role: "TECHNICIAN",
       slotCode: "TEK-02",
       linkedTechnicianId: "tech_02",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workshop_members").doc(TECH3_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH3_UID,
+      email: TECH3_EMAIL,
+      displayName: "Citra",
+      role: "TECHNICIAN",
+      slotCode: "TEK-03",
+      linkedTechnicianId: "tech_03",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workshop_members").doc(TECH4_UID).set({
+      workshopId: WORKSHOP_ID,
+      uid: TECH4_UID,
+      email: TECH4_EMAIL,
+      displayName: "Dimas",
+      role: "TECHNICIAN",
+      slotCode: "TEK-04",
+      linkedTechnicianId: "tech_04",
       active: true,
       createdAt: ts,
       updatedAt: ts,
@@ -782,15 +828,19 @@ test("Cold-start Owner reads non-existent settings and creates multi-shoe order 
           orderId: "ord_cold_01",
           shoeId,
           filePath: `/data/user/0/com.aistudio.reshoestech.krmvqz/files/order_photos/ord_cold_01_oph_cold_0${idx + 1}.jpg`,
-          thumbnailBase64: "dGVzdF90aHVtYm5haWxfYmFzZTY0X2RhdGE=",
+          thumbnailBase64: "",
+          storagePath: `workshops/${WORKSHOP_ID}/orders/ord_cold_01/oph_cold_0${idx + 1}.jpg`,
+          thumbnailPath: `workshops/${WORKSHOP_ID}/orders/ord_cold_01/thumbs/oph_cold_0${idx + 1}_thumb.jpg`,
+          uploadStatus: "UPLOADING",
           mimeType: "image/jpeg",
-          fileSizeBytes: 12345,
+          fileSizeBytes: 123456,
           docType: "INITIAL_CONDITION",
           isPrimary: true,
           caption: `Sepatu #${idx + 1} Kondisi Awal`,
           uploadedByUid: OWNER_UID,
           uploadedByName: "Owner ReShoes",
           createdAt: ts,
+          updatedAt: ts,
         });
       });
 
@@ -808,4 +858,336 @@ test("Cold-start Owner reads non-existent settings and creates multi-shoe order 
     })
   );
 });
+
+// =========================================================================
+// 9. SIX-ACCOUNT REAL-TIME WORKFLOW, ZERO-BASE64 STORAGE & RETRY LIFECYCLE
+//    Covers Master Prompt Section I Scenarios 1-9 across Owner, Admin & Tech 1-4
+// =========================================================================
+
+test("6-Account E2E: Admin creates order, Owner inspects, Tech 1-4 sync status & Storage photos, failure->retry & concurrency guards", async () => {
+  await seedSixAccountRoster();
+  const ts = pastDate(4000);
+  const ts2 = pastDate(2000);
+
+  const oDb = ownerDb();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const t2Db = tech2Db();
+  const t3Db = tech3Db();
+  const t4Db = tech4Db();
+
+  // Seed a legacy Base64 photo document to guarantee 100% backward compatibility on read
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("order_photos").doc("oph_legacy_01").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_legacy_00",
+      shoeId: "sh_legacy_00",
+      filePath: "/legacy/path.jpg",
+      thumbnailBase64: "bGVnYWN5X2Jhc2U2NF9pbWFnZQ==",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 85000,
+      docType: "INITIAL_CONDITION",
+      isPrimary: true,
+      uploadedByUid: OWNER_UID,
+      uploadedByName: "Owner ReShoes",
+      createdAt: ts,
+    });
+  });
+
+  // All 6 accounts can still read legacy Base64 photo records seamlessly
+  for (const dbRef of [oDb, aDb, t1Db, t2Db, t3Db, t4Db]) {
+    const legacySnap = await assertSucceeds(dbRef.collection("order_photos").doc("oph_legacy_01").get());
+    if (!legacySnap.exists || legacySnap.data().thumbnailBase64 !== "bGVnYWN5X2Jhc2U2NF9pbWFnZQ==") {
+      throw new Error("Legacy Base64 photo record must remain readable");
+    }
+  }
+
+  // Scenario 1: Admin creates order + shoe + assignment + zero-Base64 order photo metadata
+  await assertSucceeds(
+    aDb.collection("orders").doc("ord_e2e_01").set({
+      workshopId: WORKSHOP_ID,
+      orderNumber: "ORD-0011",
+      customerName: "Rina Wijaya",
+      status: "OPEN",
+      totalShoes: 1,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      posSubtotalRp: 90000,
+      totalBillRp: 90000,
+      amountPaidRp: 45000,
+      paymentStatus: "DP",
+      createdByUid: ADMIN_UID,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aDb.collection("shoes").doc("sh_e2e_01").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_e2e_01",
+      orderNumber: "ORD-0011",
+      shoeCode: "RS-0011-01",
+      customerName: "Rina Wijaya",
+      brand: "New Balance",
+      serviceCode: "DEEP_CLEAN",
+      serviceName: "Deep Clean",
+      templateId: "tpl_deep_clean",
+      templateVersion: 1,
+      qrPayload: "RESHOES|ORD-0011|RS-0011-01|DEEP_CLEAN",
+      status: "WAITING",
+      currentStageIndex: 0,
+      totalStages: 1,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aDb.collection("work_assignments").doc("asg_e2e_01").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_e2e_01",
+      orderNumber: "ORD-0011",
+      shoeId: "sh_e2e_01",
+      shoeCode: "RS-0011-01",
+      serviceCode: "DEEP_CLEAN",
+      serviceName: "Deep Clean",
+      stageCode: "WASH",
+      stageName: "Deep Cleaning",
+      stageOrder: 0,
+      requiredSkill: "DEEP_CLEAN",
+      estimatedMinutes: 30,
+      wageSnapshotRp: 15000,
+      requireQc: true,
+      requirePhotoBefore: true,
+      requirePhotoProcess: false,
+      requirePhotoAfter: true,
+      status: "WAITING",
+      reworkCount: 0,
+      photoCount: 0,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject Base64 injection and >2MB file size on new order_photos
+  await assertFails(
+    aDb.collection("order_photos").doc("oph_bad_b64").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_e2e_01",
+      shoeId: "sh_e2e_01",
+      thumbnailBase64: "SU5WQUxJRF9CQVNFNjQ=",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 50000,
+      docType: "INITIAL_CONDITION",
+      isPrimary: true,
+      uploadStatus: "UPLOADING",
+      uploadedByUid: ADMIN_UID,
+      uploadedByName: "Admin Workshop",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aDb.collection("order_photos").doc("oph_too_big").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_e2e_01",
+      shoeId: "sh_e2e_01",
+      thumbnailBase64: "",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 3 * 1024 * 1024, // 3 MB > 2 MB cap
+      docType: "INITIAL_CONDITION",
+      isPrimary: true,
+      uploadStatus: "UPLOADING",
+      uploadedByUid: ADMIN_UID,
+      uploadedByName: "Admin Workshop",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid Storage-backed order photo metadata created by Admin (decoupled from Storage upload)
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_e2e_01").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_e2e_01",
+      shoeId: "sh_e2e_01",
+      filePath: "/private/oph_e2e_01.jpg",
+      thumbnailBase64: "",
+      storagePath: `workshops/${WORKSHOP_ID}/orders/ord_e2e_01/oph_e2e_01.jpg`,
+      thumbnailPath: `workshops/${WORKSHOP_ID}/orders/ord_e2e_01/thumbs/oph_e2e_01_thumb.jpg`,
+      uploadStatus: "UPLOADING",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 420000,
+      docType: "INITIAL_CONDITION",
+      isPrimary: true,
+      caption: "Sepatu #1 Kondisi Awal",
+      uploadedByUid: ADMIN_UID,
+      uploadedByName: "Admin Workshop",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Scenario 2: Owner opens dashboard and sees Admin's transaction immediately
+  const ownerOrderSnap = await assertSucceeds(oDb.collection("orders").doc("ord_e2e_01").get());
+  if (!ownerOrderSnap.exists || ownerOrderSnap.data().customerName !== "Rina Wijaya") {
+    throw new Error("Owner must see Admin's created order in central Firestore");
+  }
+
+  // Scenario 9 (part A): Order photo upload fails -> transaction remains intact, status becomes FAILED -> retry succeeds -> becomes UPLOADED & immutable
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_e2e_01").update({
+      uploadStatus: "FAILED",
+      uploadError: "Koneksi terputus saat mengunggah foto.",
+      updatedAt: ts2,
+    })
+  );
+  // Parent order is untouched!
+  const orderAfterFail = await assertSucceeds(oDb.collection("orders").doc("ord_e2e_01").get());
+  if (!orderAfterFail.exists) throw new Error("Failed photo upload must never delete parent order");
+
+  // Retry succeeds with deterministic path & downloadUrl
+  await assertSucceeds(
+    aDb.collection("order_photos").doc("oph_e2e_01").update({
+      storagePath: `workshops/${WORKSHOP_ID}/orders/ord_e2e_01/oph_e2e_01.jpg`,
+      downloadUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/oph_e2e_01.jpg?alt=media",
+      thumbnailPath: `workshops/${WORKSHOP_ID}/orders/ord_e2e_01/thumbs/oph_e2e_01_thumb.jpg`,
+      thumbnailUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/oph_e2e_01_thumb.jpg?alt=media",
+      uploadStatus: "UPLOADED",
+      uploadError: null,
+      updatedAt: ts2,
+    })
+  );
+  // Already-UPLOADED photo cannot be overwritten/re-uploaded again
+  await assertFails(
+    aDb.collection("order_photos").doc("oph_e2e_01").update({
+      downloadUrl: "https://evil.example/hijack.jpg",
+      uploadStatus: "UPLOADED",
+      updatedAt: ts2,
+    })
+  );
+
+  // Scenario 3 & 4 & 7: Tech 1 claims assignment; Tech 3 & Tech 4 cannot hijack/overwrite Tech 1's active task
+  await assertSucceeds(
+    t1Db.collection("work_assignments").doc("asg_e2e_01").update({
+      status: "CLAIMED",
+      technicianId: "tech_01",
+      technicianName: "Andi",
+      assignedToUid: TECH1_UID,
+      updatedByUid: TECH1_UID,
+      updatedAt: ts2,
+    })
+  );
+  // Concurrent conflict: Tech 3 & Tech 4 attempt to claim/update same task -> strictly denied
+  await assertFails(
+    t3Db.collection("work_assignments").doc("asg_e2e_01").update({
+      status: "CLAIMED",
+      technicianId: "tech_03",
+      technicianName: "Citra",
+      assignedToUid: TECH3_UID,
+      updatedByUid: TECH3_UID,
+      updatedAt: ts2,
+    })
+  );
+  await assertFails(
+    t4Db.collection("work_assignments").doc("asg_e2e_01").update({
+      status: "IN_PROGRESS",
+      updatedByUid: TECH4_UID,
+      updatedAt: ts2,
+    })
+  );
+
+  // Tech 1 starts task -> Admin verifies IN_PROGRESS immediately
+  await assertSucceeds(
+    t1Db.collection("work_assignments").doc("asg_e2e_01").update({
+      status: "IN_PROGRESS",
+      startedAtMillis: Date.now(),
+      updatedByUid: TECH1_UID,
+      updatedAt: ts2,
+    })
+  );
+  const adminAsgSnap = await assertSucceeds(aDb.collection("work_assignments").doc("asg_e2e_01").get());
+  if (adminAsgSnap.data().status !== "IN_PROGRESS") {
+    throw new Error("Admin must see Tech 1 IN_PROGRESS status immediately");
+  }
+
+  // Scenario 5 & 6: Tech 1 uploads work photo via Storage metadata (Base64 blocked), finalizes URL, Owner opens from another device
+  await assertFails(
+    t1Db.collection("work_photos").doc("pho_bad_b64").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "asg_e2e_01",
+      photoType: "BEFORE",
+      imageBase64: "YmFzZTY0X3Nob3VsZF9iZV9ibG9ja2Vk",
+      uploadStatus: "UPLOADING",
+      uploadedByUid: TECH1_UID,
+      uploadedByName: "Andi",
+      createdAt: ts2,
+    })
+  );
+  await assertSucceeds(
+    t1Db.collection("work_photos").doc("pho_e2e_before").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "asg_e2e_01",
+      shoeId: "sh_e2e_01",
+      shoeCode: "RS-0011-01",
+      photoType: "BEFORE",
+      imageBase64: "",
+      storagePath: `workshops/${WORKSHOP_ID}/work_photos/asg_e2e_01/pho_e2e_before.jpg`,
+      thumbnailPath: `workshops/${WORKSHOP_ID}/work_photos/asg_e2e_01/thumbs/pho_e2e_before_thumb.jpg`,
+      localFilePath: "/private/work_photos/pho_e2e_before.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 310000,
+      uploadStatus: "UPLOADING",
+      caption: "Foto sebelum pengerjaan",
+      uploadedByUid: TECH1_UID,
+      uploadedByName: "Andi",
+      createdAt: ts2,
+      updatedAt: ts2,
+    })
+  );
+  // Another technician (Tech 2) cannot tamper with Tech 1's uploading photo
+  await assertFails(
+    t2Db.collection("work_photos").doc("pho_e2e_before").update({
+      uploadStatus: "FAILED",
+      uploadError: "Hijacked",
+      updatedAt: ts2,
+    })
+  );
+  // Tech 1 finalizes Storage upload with downloadUrl & thumbnailUrl
+  await assertSucceeds(
+    t1Db.collection("work_photos").doc("pho_e2e_before").update({
+      storagePath: `workshops/${WORKSHOP_ID}/work_photos/asg_e2e_01/pho_e2e_before.jpg`,
+      downloadUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/pho_e2e_before.jpg?alt=media",
+      thumbnailPath: `workshops/${WORKSHOP_ID}/work_photos/asg_e2e_01/thumbs/pho_e2e_before_thumb.jpg`,
+      thumbnailUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/pho_e2e_before_thumb.jpg?alt=media",
+      uploadStatus: "UPLOADED",
+      uploadError: null,
+      updatedAt: ts2,
+    })
+  );
+
+  // Scenario 6: Owner opens Tech 1's uploaded photo from another device and verifies downloadUrl & thumbnailUrl
+  const ownerPhotoSnap = await assertSucceeds(oDb.collection("work_photos").doc("pho_e2e_before").get());
+  if (
+    ownerPhotoSnap.data().uploadStatus !== "UPLOADED" ||
+    !ownerPhotoSnap.data().downloadUrl.includes("pho_e2e_before.jpg")
+  ) {
+    throw new Error("Owner must receive Tech 1 Storage downloadUrl & UPLOADED status");
+  }
+
+  // Tech 3 & Tech 4 still isolated from Owner-only financials
+  await assertFails(
+    t3Db.collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    t4Db.collection("owner_operating_expenses").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+});
+
 

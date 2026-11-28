@@ -50,17 +50,24 @@ import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
 import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.CloudSyncState
+import com.example.data.remote.CreatedOrderResult
+import com.example.data.remote.FirebaseImageStorageManager
 import com.example.data.remote.FirestoreCentralRepository
 import com.example.data.remote.FirestoreManagementWrites
 import com.example.data.remote.FirestoreOperationalWrites
+import com.example.data.remote.ImageUploadQueueState
+import com.example.data.remote.OrderPhotoUploadTask
 import com.example.data.remote.SyncStage
+import com.example.data.remote.WorkPhotoUploadTask
 import com.example.data.remote.WorkshopInvite
 import com.example.data.remote.WorkshopMember
+import com.example.data.remote.isSessionExpiredError
 import com.example.domain.AiNarrativeUiState
 import com.example.domain.FinancialCalculationEngine
 import com.example.domain.OwnerAiFinancialAnalyst
 import com.example.domain.OwnerFinancialAnalytics
 import com.example.util.Formatters
+import com.example.util.PreparedWorkPhoto
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -110,6 +117,8 @@ data class ReShoesUiState(
     val cloudMembership: CloudMembershipState = CloudMembershipState.Loading,
     val activeMember: WorkshopMember? = null,
     val cloudSyncState: CloudSyncState = CloudSyncState(),
+    val imageUploadState: ImageUploadQueueState = ImageUploadQueueState(),
+    val sessionExpired: Boolean = false,
     val workshopMembers: List<WorkshopMember> = emptyList(),
     val workshopInvites: List<WorkshopInvite> = emptyList(),
     val inFlightMutations: Set<String> = emptySet(),
@@ -268,6 +277,7 @@ data class ReShoesUiState(
 }
 
 class ReShoesViewModel(
+    private val appContext: Context,
     private val repository: ReShoesRepository,
     private val cloudRepo: FirestoreCentralRepository,
     private val isOnlineFlow: Flow<Boolean>,
@@ -280,10 +290,26 @@ class ReShoesViewModel(
     private val opsWrites = FirestoreOperationalWrites(cloudRepo)
     private val mgmtWrites = FirestoreManagementWrites(cloudRepo, financeRepo)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
+    private val imageStorageManager = FirebaseImageStorageManager(
+        context = appContext,
+        db = cloudRepo.firestore,
+        roomDb = cloudRepo.localDb,
+        scope = viewModelScope,
+        onUploadFailure = { msg -> _snackbar.tryEmit(msg) },
+        onSessionExpired = {
+            _uiState.update {
+                it.copy(
+                    sessionExpired = true,
+                    cloudSyncState = it.cloudSyncState.copy(stage = SyncStage.SESSION_EXPIRED)
+                )
+            }
+        }
+    )
 
     private var aiAnalysisJob: Job? = null
     private var membershipJob: Job? = null
     private var ownerAccountJobs = mutableListOf<Job>()
+    private var currentActiveRoute: String = "dashboard"
 
     private val _uiState = MutableStateFlow(ReShoesUiState())
     val uiState: StateFlow<ReShoesUiState> = _uiState.asStateFlow()
@@ -302,8 +328,44 @@ class ReShoesViewModel(
             posOpsRepo.ensureDefaultsSeeded()
             startLocalRoomObservers()
             observeConnectivity()
+            observeImageUploadQueue()
             startMembershipWatcher()
         }
+    }
+
+    private fun observeImageUploadQueue() {
+        viewModelScope.launch {
+            imageStorageManager.queueState.collect { queue ->
+                _uiState.update { it.copy(imageUploadState = queue) }
+            }
+        }
+    }
+
+    fun onRouteChanged(route: String) {
+        currentActiveRoute = route
+        cloudRepo.updateActiveRoute(route)
+    }
+
+    fun retryFailedOrderPhoto(photo: OrderPhoto) {
+        _snackbar.tryEmit("Mengunggah ulang foto ${photo.caption ?: photo.id}...")
+        imageStorageManager.retryOrderPhoto(photo)
+    }
+
+    fun retryFailedWorkPhoto(photo: WorkPhoto) {
+        _snackbar.tryEmit("Mengunggah ulang foto pekerjaan...")
+        imageStorageManager.retryWorkPhoto(photo)
+    }
+
+    fun retryAllFailedUploads() {
+        val state = _uiState.value
+        val failedOrders = state.orderPhotos.count { it.isFailedUpload }
+        val failedWork = state.photos.count { it.isFailedUpload }
+        if (failedOrders + failedWork == 0) {
+            _snackbar.tryEmit("Semua foto sudah tersinkronisasi.")
+            return
+        }
+        _snackbar.tryEmit("Mencoba ulang upload ${failedOrders + failedWork} foto yang gagal...")
+        imageStorageManager.retryAllFailed(state.orderPhotos, state.photos)
     }
 
     private fun observeConnectivity() {
@@ -349,12 +411,14 @@ class ReShoesViewModel(
                         }
                         cloudRepo.startRealtimeSync(
                             member = member,
-                            scope = viewModelScope
+                            scope = viewModelScope,
+                            initialRoute = currentActiveRoute
                         ) { stage, count, lastSynced, err ->
                             _uiState.update { state ->
                                 state.copy(
+                                    sessionExpired = state.sessionExpired || stage == SyncStage.SESSION_EXPIRED,
                                     cloudSyncState = state.cloudSyncState.copy(
-                                        stage = if (!state.cloudSyncState.isOnline) SyncStage.OFFLINE_CACHE else stage,
+                                        stage = if (!state.cloudSyncState.isOnline && stage != SyncStage.SESSION_EXPIRED) SyncStage.OFFLINE_CACHE else stage,
                                         activeListenersCount = count,
                                         lastSyncedAtMillis = lastSynced ?: state.cloudSyncState.lastSyncedAtMillis,
                                         lastError = err
@@ -567,7 +631,14 @@ class ReShoesViewModel(
                 successMsg(data)?.let { _snackbar.tryEmit(it) }
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Gagal menyimpan perubahan ke database pusat"
-                _uiState.update { it.copy(errorMessage = msg) }
+                val expired = isSessionExpiredError(err)
+                _uiState.update {
+                    it.copy(
+                        errorMessage = msg,
+                        sessionExpired = it.sessionExpired || expired,
+                        cloudSyncState = if (expired) it.cloudSyncState.copy(stage = SyncStage.SESSION_EXPIRED, lastError = msg) else it.cloudSyncState
+                    )
+                }
                 _snackbar.tryEmit(msg)
             }
         }
@@ -644,7 +715,7 @@ class ReShoesViewModel(
         }
     }
 
-    // --- POS Orders & Photos ---
+    // --- POS Orders & Photos (Decoupled Transaction Save -> Async Firebase Storage Upload) ---
     fun createOrder(
         customerName: String,
         customerPhone: String,
@@ -659,13 +730,20 @@ class ReShoesViewModel(
         val actor = requireActor() ?: return
         launchCloudAction(
             mutationKey = "create_order",
-            successMsg = { num ->
-                val orderNum = (num as? String).orEmpty()
+            successMsg = { res ->
+                val created = res as? CreatedOrderResult
+                val orderNum = created?.orderNumber.orEmpty()
                 if (orderNum.isNotBlank()) {
                     _uiState.update { it.copy(recentlyCreatedOrderNumber = orderNum) }
                     onSuccess(orderNum)
                 }
-                "Order POS $orderNum tersimpan di database pusat!"
+                val tasks = created?.uploadTasks.orEmpty()
+                if (tasks.isNotEmpty()) {
+                    imageStorageManager.enqueueOrderPhotos(tasks)
+                    "Order POS $orderNum tersimpan di server! Mengunggah ${tasks.size} foto di latar belakang..."
+                } else {
+                    "Order POS $orderNum tersimpan di database pusat!"
+                }
             }
         ) {
             opsWrites.createOrderWithShoes(
@@ -677,7 +755,7 @@ class ReShoesViewModel(
                 shoeInputs = shoeInputs,
                 activeTemplates = _uiState.value.serviceTemplates,
                 billing = billing,
-                appContext = appContext,
+                appContext = appContext ?: this.appContext,
                 initialPhotos = initialPhotos
             )
         }
@@ -695,19 +773,35 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val hasPrimary = _uiState.value.orderPhotos.any { photo ->
-            photo.orderId == order.id &&
-                (if (shoeId != null) photo.shoeId == shoeId else photo.shoeId == null) &&
-                photo.isPrimary
+        val existingOrderPhotos = _uiState.value.orderPhotos.filter { it.orderId == order.id }
+        val hasPrimary = existingOrderPhotos.any { photo ->
+            (if (shoeId != null) photo.shoeId == shoeId else photo.shoeId == null) && photo.isPrimary
         }
+        val existingCount = existingOrderPhotos.size
+        val existingTotalBytes = existingOrderPhotos.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
         launchCloudAction(
             mutationKey = "add_photos_${order.id}_${shoeId ?: "order"}",
-            successMsg = { count ->
+            successMsg = { raw ->
+                @Suppress("UNCHECKED_CAST")
+                val tasks = (raw as? List<OrderPhotoUploadTask>).orEmpty()
+                if (tasks.isNotEmpty()) {
+                    imageStorageManager.enqueueOrderPhotos(tasks)
+                }
                 onSuccess()
-                "$count foto berhasil disinkronkan ke ${order.orderNumber}"
+                "Metadata ${tasks.size} foto tersimpan. Mengunggah ke Firebase Storage..."
             }
         ) {
-            opsWrites.addPhotosToOrder(context, actor, order.id, order.orderNumber, shoeId, pendingPhotos, hasPrimary)
+            opsWrites.addPhotosToOrder(
+                context = context,
+                actor = actor,
+                orderId = order.id,
+                orderNumber = order.orderNumber,
+                shoeId = shoeId,
+                pendingPhotos = pendingPhotos,
+                existingHasPrimary = hasPrimary,
+                existingPhotoCount = existingCount,
+                existingTotalBytes = existingTotalBytes
+            )
         }
     }
 
@@ -844,15 +938,21 @@ class ReShoesViewModel(
     fun uploadWorkPhoto(
         assignment: WorkAssignment,
         photoType: PhotoType,
-        imageBase64: String,
+        preparedPhoto: PreparedWorkPhoto,
         caption: String
     ) {
         val actor = requireActor() ?: return
         launchCloudAction(
             mutationKey = "photo_${assignment.id}_${photoType.name}",
-            successMsg = { "${photoType.labelId} berhasil tersinkron ke cloud" }
+            successMsg = { raw ->
+                val task = raw as? WorkPhotoUploadTask
+                if (task != null) {
+                    imageStorageManager.enqueueWorkPhoto(task)
+                }
+                "${photoType.labelId} dicatat. Mengunggah gambar ke server..."
+            }
         ) {
-            opsWrites.uploadWorkPhoto(actor, assignment, photoType, imageBase64, caption)
+            opsWrites.uploadWorkPhoto(appContext, actor, assignment, photoType, preparedPhoto, caption)
         }
     }
 
@@ -887,29 +987,38 @@ class ReShoesViewModel(
         approved: Boolean,
         notes: String,
         rejectionReason: String,
-        evidenceBase64: String?,
+        evidencePhoto: PreparedWorkPhoto?,
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
         val state = _uiState.value
         launchCloudAction(
             mutationKey = "qc_${assignment.id}",
-            successMsg = {
+            successMsg = { raw ->
+                val uploadTask = raw as? WorkPhotoUploadTask
+                if (uploadTask != null) {
+                    imageStorageManager.enqueueWorkPhoto(uploadTask)
+                }
                 onSuccess()
                 if (approved) "QC Disetujui! Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} dicatat."
                 else "QC Ditolak. Status berubah menjadi Rework."
             }
         ) {
             var photoId: String? = null
-            if (!evidenceBase64.isNullOrBlank()) {
+            var pendingTask: WorkPhotoUploadTask? = null
+            if (evidencePhoto != null) {
                 val uploadRes = opsWrites.uploadWorkPhoto(
+                    context = appContext,
                     actor = actor,
                     assignment = assignment,
                     photoType = PhotoType.QC_EVIDENCE,
-                    imageBase64 = evidenceBase64,
+                    preparedPhoto = evidencePhoto,
                     caption = if (approved) "Bukti QC Disetujui" else "Bukti QC Rework"
                 )
-                if (uploadRes.isSuccess) photoId = uploadRes.getOrNull()
+                if (uploadRes.isSuccess) {
+                    pendingTask = uploadRes.getOrNull()
+                    photoId = pendingTask?.photoId
+                }
             }
             opsWrites.processQcInspection(
                 actor = actor,
@@ -923,7 +1032,7 @@ class ReShoesViewModel(
                 siblingAssignmentsForShoe = state.assignments.filter { it.shoeId == assignment.shoeId },
                 currentShoe = state.shoes.firstOrNull { it.id == assignment.shoeId },
                 siblingShoesInOrder = state.shoes.filter { it.orderId == assignment.orderId }
-            )
+            ).map { pendingTask }
         }
     }
 
@@ -1025,19 +1134,33 @@ class ReShoesViewModel(
         amountRp: Long,
         method: String,
         referenceNote: String,
-        receiptBase64: String?,
+        receiptPhoto: PreparedWorkPhoto?,
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
         val earnings = _uiState.value.earnings
         launchCloudAction(
             mutationKey = "pay_payroll_${payroll.id}",
-            successMsg = {
+            successMsg = { raw ->
+                val task = raw as? WorkPhotoUploadTask
+                if (task != null) {
+                    imageStorageManager.enqueueWorkPhoto(task)
+                }
                 onSuccess()
-                "Pembayaran ${Formatters.formatRupiah(amountRp)} berhasil dicatat"
+                if (task != null) "Pembayaran ${Formatters.formatRupiah(amountRp)} tercatat. Mengunggah bukti transfer..."
+                else "Pembayaran ${Formatters.formatRupiah(amountRp)} berhasil dicatat"
             }
         ) {
-            mgmtWrites.recordPayrollPayment(actor, payroll, amountRp, method, referenceNote, receiptBase64, earnings)
+            mgmtWrites.recordPayrollPayment(
+                context = appContext,
+                actor = actor,
+                payroll = payroll,
+                amountRp = amountRp,
+                method = method,
+                referenceNote = referenceNote,
+                receiptPhoto = receiptPhoto,
+                allEarnings = earnings
+            )
         }
     }
 

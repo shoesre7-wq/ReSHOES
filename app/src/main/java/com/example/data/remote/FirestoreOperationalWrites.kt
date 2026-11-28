@@ -12,6 +12,7 @@ import com.example.data.OrderStatus
 import com.example.data.PaidStatus
 import com.example.data.PendingOrderPhoto
 import com.example.data.PhotoType
+import com.example.data.PhotoUploadStatus
 import com.example.data.PinAccount
 import com.example.data.PosOrderBillingInput
 import com.example.data.PrinterReceiptSettings
@@ -26,6 +27,7 @@ import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
 import com.example.util.Formatters
 import com.example.util.OrderPhotoStorage
+import com.example.util.PreparedWorkPhoto
 import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,12 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
+data class CreatedOrderResult(
+    val orderNumber: String,
+    val orderId: String,
+    val uploadTasks: List<OrderPhotoUploadTask>
+)
 
 /**
  * Cloud-first Firestore write operations for POS Orders, Shoe Photos,
@@ -63,7 +71,7 @@ class FirestoreOperationalWrites(
         billing: PosOrderBillingInput,
         appContext: Context?,
         initialPhotos: List<PendingOrderPhoto>
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<CreatedOrderResult> = withContext(Dispatchers.IO) {
         val writtenFiles = mutableListOf<File>()
         try {
             val uid = central.requireUid()
@@ -75,6 +83,13 @@ class FirestoreOperationalWrites(
             require(initialPhotos.isNotEmpty()) {
                 "Minimal 1 foto kondisi awal wajib dilampirkan untuk setiap pasang sepatu."
             }
+            val quotaError = OrderPhotoStorage.validateTransactionPhotoLimits(
+                existingCount = 0,
+                existingTotalBytes = 0L,
+                newPhotoSizes = initialPhotos.map { it.fileSizeBytes }
+            )
+            if (quotaError != null) throw IllegalArgumentException(quotaError)
+
             if (shoeInputs.size > 1 || initialPhotos.any { it.targetShoeIndex != null }) {
                 val missingShoeIndex = shoeInputs.indices.firstOrNull { idx ->
                     initialPhotos.none { it.targetShoeIndex == idx }
@@ -107,19 +122,49 @@ class FirestoreOperationalWrites(
                 .mapValues { (_, list) -> list.any { it.isPrimary } }
             val firstPhotoIdxByShoeIdx = mutableMapOf<Int, Boolean>()
 
-            // Persist local full-resolution files first; clean up if Firestore transaction fails
+            val uploadTasks = mutableListOf<OrderPhotoUploadTask>()
+            // Stage compressed files locally first (NO Base64 written to Firestore); upload asynchronously AFTER tx commits
             val preparedPhotos = initialPhotos.map { pending ->
-                require(pending.thumbnailBase64.length in 10..450_000) {
-                    "Ukuran thumbnail foto melebihi batas sinkronisasi cloud (maks 450 KB)."
-                }
                 val photoId = central.newCloudId("oph")
                 val savedPath = OrderPhotoStorage.persistToPrivateStorage(
                     context = appContext,
                     orderId = orderId,
                     photoId = photoId,
-                    jpegBytes = pending.jpegBytes
+                    jpegBytes = pending.jpegBytes,
+                    mimeType = pending.mimeType
                 )
                 writtenFiles.add(File(savedPath))
+                val localThumbPath = OrderPhotoStorage.persistThumbnailToPrivateStorage(
+                    context = appContext,
+                    photoId = photoId,
+                    thumbBytes = pending.thumbnailBytes
+                )
+                if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
+
+                val storagePath = OrderPhotoStorage.orderPhotoStoragePath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    orderId,
+                    photoId,
+                    pending.mimeType
+                )
+                val thumbnailPath = OrderPhotoStorage.orderPhotoThumbnailPath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    orderId,
+                    photoId
+                )
+                uploadTasks.add(
+                    OrderPhotoUploadTask(
+                        photoId = photoId,
+                        orderId = orderId,
+                        localFilePath = savedPath,
+                        localThumbPath = localThumbPath,
+                        storagePath = storagePath,
+                        thumbnailPath = thumbnailPath,
+                        mimeType = pending.mimeType,
+                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L)
+                    )
+                )
+
                 val resolvedShoeIdx = (pending.targetShoeIndex ?: 0).coerceIn(0, shoeIds.lastIndex)
                 val targetShoeId = shoeIds[resolvedShoeIdx]
                 val hasExplicitPrimaryForShoe = explicitPrimaryByShoeIdx[resolvedShoeIdx] == true
@@ -132,7 +177,10 @@ class FirestoreOperationalWrites(
                         "orderId" to orderId,
                         "shoeId" to targetShoeId,
                         "filePath" to savedPath.take(300),
-                        "thumbnailBase64" to pending.thumbnailBase64,
+                        "thumbnailBase64" to "",
+                        "storagePath" to storagePath,
+                        "thumbnailPath" to thumbnailPath,
+                        "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
                         "mimeType" to pending.mimeType.take(50),
                         "fileSizeBytes" to pending.fileSizeBytes.coerceAtLeast(0L),
                         "docType" to OrderPhotoDocType.INITIAL_CONDITION.name,
@@ -140,7 +188,8 @@ class FirestoreOperationalWrites(
                         "caption" to pending.caption.trim().take(200).ifBlank { "Sepatu #${resolvedShoeIdx + 1} - Kondisi Awal" },
                         "uploadedByUid" to uid,
                         "uploadedByName" to actor.displayName.take(80),
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
@@ -314,7 +363,13 @@ class FirestoreOperationalWrites(
                 orderNumber
             }.await()
 
-            Result.success(createdOrderNumber)
+            Result.success(
+                CreatedOrderResult(
+                    orderNumber = createdOrderNumber,
+                    orderId = orderId,
+                    uploadTasks = uploadTasks
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -469,7 +524,7 @@ class FirestoreOperationalWrites(
         }
     }
 
-    // --- 4. Add Photos to Existing Order ---
+    // --- 4. Add Photos to Existing Order (Metadata -> Async Storage Upload) ---
     suspend fun addPhotosToOrder(
         context: Context,
         actor: PinAccount,
@@ -477,8 +532,10 @@ class FirestoreOperationalWrites(
         orderNumber: String,
         shoeId: String?,
         pendingPhotos: List<PendingOrderPhoto>,
-        existingHasPrimary: Boolean
-    ): Result<Int> = withContext(Dispatchers.IO) {
+        existingHasPrimary: Boolean,
+        existingPhotoCount: Int = 0,
+        existingTotalBytes: Long = 0L
+    ): Result<List<OrderPhotoUploadTask>> = withContext(Dispatchers.IO) {
         val writtenFiles = mutableListOf<File>()
         try {
             val uid = central.requireUid()
@@ -486,12 +543,55 @@ class FirestoreOperationalWrites(
                 "Hanya Owner atau Admin yang dapat menambah foto order."
             }
             require(pendingPhotos.isNotEmpty()) { "Pilih minimal 1 foto untuk ditambahkan." }
+            val quotaError = OrderPhotoStorage.validateTransactionPhotoLimits(
+                existingCount = existingPhotoCount,
+                existingTotalBytes = existingTotalBytes,
+                newPhotoSizes = pendingPhotos.map { it.fileSizeBytes }
+            )
+            if (quotaError != null) throw IllegalArgumentException(quotaError)
 
+            val uploadTasks = mutableListOf<OrderPhotoUploadTask>()
             val batch = db.batch()
             pendingPhotos.forEachIndexed { idx, pending ->
                 val photoId = central.newCloudId("oph")
-                val path = OrderPhotoStorage.persistToPrivateStorage(context, orderId, photoId, pending.jpegBytes)
+                val path = OrderPhotoStorage.persistToPrivateStorage(
+                    context = context,
+                    orderId = orderId,
+                    photoId = photoId,
+                    jpegBytes = pending.jpegBytes,
+                    mimeType = pending.mimeType
+                )
                 writtenFiles.add(File(path))
+                val localThumbPath = OrderPhotoStorage.persistThumbnailToPrivateStorage(
+                    context = context,
+                    photoId = photoId,
+                    thumbBytes = pending.thumbnailBytes
+                )
+                if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
+
+                val storagePath = OrderPhotoStorage.orderPhotoStoragePath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    orderId,
+                    photoId,
+                    pending.mimeType
+                )
+                val thumbnailPath = OrderPhotoStorage.orderPhotoThumbnailPath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    orderId,
+                    photoId
+                )
+                uploadTasks.add(
+                    OrderPhotoUploadTask(
+                        photoId = photoId,
+                        orderId = orderId,
+                        localFilePath = path,
+                        localThumbPath = localThumbPath,
+                        storagePath = storagePath,
+                        thumbnailPath = thumbnailPath,
+                        mimeType = pending.mimeType,
+                        fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(0L)
+                    )
+                )
                 batch.set(
                     db.collection("order_photos").document(photoId),
                     compactMap(
@@ -499,7 +599,10 @@ class FirestoreOperationalWrites(
                         "orderId" to orderId,
                         "shoeId" to shoeId,
                         "filePath" to path.take(300),
-                        "thumbnailBase64" to pending.thumbnailBase64.take(450_000),
+                        "thumbnailBase64" to "",
+                        "storagePath" to storagePath,
+                        "thumbnailPath" to thumbnailPath,
+                        "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
                         "mimeType" to pending.mimeType.take(50),
                         "fileSizeBytes" to pending.fileSizeBytes.coerceAtLeast(0L),
                         "docType" to OrderPhotoDocType.INITIAL_CONDITION.name,
@@ -507,7 +610,8 @@ class FirestoreOperationalWrites(
                         "caption" to pending.caption.trim().take(200).ifBlank { "Dokumentasi Order $orderNumber" },
                         "uploadedByUid" to uid,
                         "uploadedByName" to actor.displayName.take(80),
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
@@ -524,7 +628,7 @@ class FirestoreOperationalWrites(
                 )
             )
             batch.commit().await()
-            Result.success(pendingPhotos.size)
+            Result.success(uploadTasks)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -626,7 +730,7 @@ class FirestoreOperationalWrites(
         }
     }
 
-    // --- 6. Start Assignment ---
+    // --- 6. Start Assignment (Transactional conflict guard) ---
     suspend fun startAssignment(actor: PinAccount, assignment: WorkAssignment): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
@@ -635,56 +739,75 @@ class FirestoreOperationalWrites(
                     throw SecurityException("Anda hanya dapat memulai tugas milik Anda sendiri.")
                 }
                 val now = System.currentTimeMillis()
-                val batch = db.batch()
-                batch.update(
-                    db.collection("work_assignments").document(assignment.id),
-                    mapOf(
-                        "status" to AssignmentStatus.IN_PROGRESS.name,
-                        "startedAtMillis" to (assignment.startedAtMillis ?: now),
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                val asgRef = db.collection("work_assignments").document(assignment.id)
+                val shoeRef = db.collection("shoes").document(assignment.shoeId)
+
+                db.runTransaction { tx ->
+                    val asgSnap = tx.get(asgRef)
+                    val shoeSnap = tx.get(shoeRef)
+                    if (!asgSnap.exists()) throw IllegalStateException("Tugas tidak ditemukan di server.")
+                    val serverStatus = asgSnap.getString("status").orEmpty()
+                    if (serverStatus !in listOf(AssignmentStatus.CLAIMED.name, AssignmentStatus.REWORK.name)) {
+                        throw IllegalStateException(
+                            "Konflik status: tugas saat ini berstatus $serverStatus (mungkin sudah diperbarui pengguna lain)."
+                        )
+                    }
+                    val serverTechId = asgSnap.getString("technicianId")
+                    if (actor.appRole == AppRole.TECHNICIAN && serverTechId != actor.linkedTechnicianId) {
+                        throw SecurityException("Tugas ini telah dipindahkan ke teknisi lain.")
+                    }
+
+                    tx.update(
+                        asgRef,
+                        mapOf(
+                            "status" to AssignmentStatus.IN_PROGRESS.name,
+                            "startedAtMillis" to ((asgSnap.get("startedAtMillis") as? Number)?.toLong() ?: now),
+                            "updatedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-                batch.update(
-                    db.collection("shoes").document(assignment.shoeId),
-                    mapOf(
-                        "status" to ShoeStatus.IN_PROGRESS.name,
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    if (shoeSnap.exists()) {
+                        tx.update(
+                            shoeRef,
+                            mapOf(
+                                "status" to ShoeStatus.IN_PROGRESS.name,
+                                "updatedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    tx.set(
+                        db.collection("stage_progress_history").document(central.newCloudId("sthist")),
+                        compactMap(
+                            "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                            "orderId" to assignment.orderId,
+                            "orderNumber" to assignment.orderNumber,
+                            "shoeId" to assignment.shoeId,
+                            "shoeCode" to assignment.shoeCode,
+                            "assignmentId" to assignment.id,
+                            "stageCode" to assignment.stageCode,
+                            "stageName" to assignment.stageName,
+                            "previousStatus" to serverStatus,
+                            "newStatus" to AssignmentStatus.IN_PROGRESS.name,
+                            "actorUid" to uid,
+                            "actorName" to actor.displayName.take(80),
+                            "notes" to "Teknisi memulai pengerjaan tahap ${assignment.stageName}",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-                batch.set(
-                    db.collection("stage_progress_history").document(central.newCloudId("sthist")),
-                    compactMap(
-                        "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                        "orderId" to assignment.orderId,
-                        "orderNumber" to assignment.orderNumber,
-                        "shoeId" to assignment.shoeId,
-                        "shoeCode" to assignment.shoeCode,
-                        "assignmentId" to assignment.id,
-                        "stageCode" to assignment.stageCode,
-                        "stageName" to assignment.stageName,
-                        "previousStatus" to assignment.status,
-                        "newStatus" to AssignmentStatus.IN_PROGRESS.name,
-                        "actorUid" to uid,
-                        "actorName" to actor.displayName.take(80),
-                        "notes" to "Teknisi memulai pengerjaan tahap ${assignment.stageName}",
-                        "createdAt" to FieldValue.serverTimestamp()
+                    tx.set(
+                        db.collection("audit_logs").document(central.newCloudId("log")),
+                        central.buildAuditMap(
+                            actorUid = uid,
+                            actorName = actor.displayName,
+                            actorRole = actor.role,
+                            action = "TASK_STARTED",
+                            entityType = "work_assignments",
+                            entityId = assignment.id,
+                            details = "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai"
+                        )
                     )
-                )
-                batch.set(
-                    db.collection("audit_logs").document(central.newCloudId("log")),
-                    central.buildAuditMap(
-                        actorUid = uid,
-                        actorName = actor.displayName,
-                        actorRole = actor.role,
-                        action = "TASK_STARTED",
-                        entityType = "work_assignments",
-                        entityId = assignment.id,
-                        details = "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai"
-                    )
-                )
-                batch.commit().await()
+                }.await()
                 Result.success(Unit)
             } catch (e: CancellationException) {
                 throw e
@@ -694,20 +817,49 @@ class FirestoreOperationalWrites(
             }
         }
 
-    // --- 7. Upload Work Photo ---
+    // --- 7. Upload Work Photo (Metadata -> Async Firebase Storage Upload, ZERO Base64) ---
     suspend fun uploadWorkPhoto(
+        context: Context,
         actor: PinAccount,
         assignment: WorkAssignment,
         photoType: PhotoType,
-        imageBase64: String,
+        preparedPhoto: PreparedWorkPhoto,
         caption: String
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<WorkPhotoUploadTask> = withContext(Dispatchers.IO) {
+        val writtenFiles = mutableListOf<File>()
         try {
             val uid = central.requireUid()
-            require(imageBase64.length in 10..450_000) {
-                "Ukuran foto tidak valid atau terlalu besar untuk sinkronisasi (maks 450 KB)."
+            require(preparedPhoto.fileSizeBytes in 1L..OrderPhotoStorage.MAX_COMPRESSED_PHOTO_BYTES) {
+                "Ukuran foto melebihi batas maksimal 2 MB setelah kompresi."
             }
             val photoId = central.newCloudId("pho")
+            val localFilePath = OrderPhotoStorage.persistWorkPhotoToPrivateStorage(
+                context = context,
+                assignmentId = assignment.id,
+                photoId = photoId,
+                imageBytes = preparedPhoto.imageBytes,
+                mimeType = preparedPhoto.mimeType
+            )
+            writtenFiles.add(File(localFilePath))
+            val localThumbPath = OrderPhotoStorage.persistThumbnailToPrivateStorage(
+                context = context,
+                photoId = photoId,
+                thumbBytes = preparedPhoto.thumbnailBytes
+            )
+            if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
+
+            val storagePath = OrderPhotoStorage.workPhotoStoragePath(
+                WorkshopCloudConstants.WORKSHOP_ID,
+                assignment.id,
+                photoId,
+                preparedPhoto.mimeType
+            )
+            val thumbnailPath = OrderPhotoStorage.workPhotoThumbnailPath(
+                WorkshopCloudConstants.WORKSHOP_ID,
+                assignment.id,
+                photoId
+            )
+
             val batch = db.batch()
             batch.set(
                 db.collection("work_photos").document(photoId),
@@ -717,32 +869,51 @@ class FirestoreOperationalWrites(
                     "shoeId" to assignment.shoeId,
                     "shoeCode" to assignment.shoeCode,
                     "photoType" to photoType.name,
-                    "imageBase64" to imageBase64,
+                    "imageBase64" to "",
+                    "storagePath" to storagePath,
+                    "thumbnailPath" to thumbnailPath,
+                    "localFilePath" to localFilePath.take(300),
+                    "mimeType" to preparedPhoto.mimeType.take(50),
+                    "fileSizeBytes" to preparedPhoto.fileSizeBytes,
+                    "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
                     "caption" to caption.trim().take(200).ifBlank { null },
                     "uploadedByUid" to uid,
                     "uploadedByName" to actor.displayName.take(80),
-                    "createdAt" to FieldValue.serverTimestamp()
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.update(
                 db.collection("work_assignments").document(assignment.id),
                 mapOf(
-                    "photoCount" to (assignment.photoCount + 1L),
+                    "photoCount" to FieldValue.increment(1L),
                     "updatedByUid" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.commit().await()
-            Result.success(photoId)
+            Result.success(
+                WorkPhotoUploadTask(
+                    photoId = photoId,
+                    assignmentId = assignment.id,
+                    localFilePath = localFilePath,
+                    localThumbPath = localThumbPath,
+                    storagePath = storagePath,
+                    thumbnailPath = thumbnailPath,
+                    mimeType = preparedPhoto.mimeType,
+                    fileSizeBytes = preparedPhoto.fileSizeBytes
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            writtenFiles.forEach { runCatching { it.delete() } }
             handleFirestoreError(e, FirestoreOperationType.CREATE, "work_photos", auth)
             Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
         }
     }
 
-    // --- 8. Submit Assignment to QC ---
+    // --- 8. Submit Assignment to QC (Transactional conflict guard) ---
     suspend fun submitAssignmentToQc(
         actor: PinAccount,
         assignment: WorkAssignment,
@@ -766,56 +937,75 @@ class FirestoreOperationalWrites(
 
             val now = System.currentTimeMillis()
             val cleanNotes = workNotes.trim().take(600).ifBlank { assignment.workNotes }
-            val asgUpdate = mutableMapOf<String, Any>(
-                "status" to AssignmentStatus.PENDING_QC.name,
-                "completedAtMillis" to now,
-                "updatedByUid" to uid,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!cleanNotes.isNullOrBlank()) asgUpdate["workNotes"] = cleanNotes
+            val asgRef = db.collection("work_assignments").document(assignment.id)
+            val shoeRef = db.collection("shoes").document(assignment.shoeId)
 
-            val batch = db.batch()
-            batch.update(db.collection("work_assignments").document(assignment.id), asgUpdate)
-            batch.update(
-                db.collection("shoes").document(assignment.shoeId),
-                mapOf(
-                    "status" to ShoeStatus.PENDING_QC.name,
+            db.runTransaction { tx ->
+                val asgSnap = tx.get(asgRef)
+                val shoeSnap = tx.get(shoeRef)
+                if (!asgSnap.exists()) throw IllegalStateException("Tugas tidak ditemukan di server.")
+                val serverStatus = asgSnap.getString("status").orEmpty()
+                if (serverStatus !in listOf(AssignmentStatus.IN_PROGRESS.name, AssignmentStatus.REWORK.name)) {
+                    throw IllegalStateException(
+                        "Konflik status: tugas saat ini berstatus $serverStatus dan tidak dapat dikirim ke QC."
+                    )
+                }
+                val serverTechId = asgSnap.getString("technicianId")
+                if (actor.appRole == AppRole.TECHNICIAN && serverTechId != actor.linkedTechnicianId) {
+                    throw SecurityException("Tugas ini telah dipindahkan ke teknisi lain.")
+                }
+
+                val asgUpdate = mutableMapOf<String, Any>(
+                    "status" to AssignmentStatus.PENDING_QC.name,
+                    "completedAtMillis" to now,
                     "updatedByUid" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            batch.set(
-                db.collection("stage_progress_history").document(central.newCloudId("sthist")),
-                compactMap(
-                    "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                    "orderId" to assignment.orderId,
-                    "orderNumber" to assignment.orderNumber,
-                    "shoeId" to assignment.shoeId,
-                    "shoeCode" to assignment.shoeCode,
-                    "assignmentId" to assignment.id,
-                    "stageCode" to assignment.stageCode,
-                    "stageName" to assignment.stageName,
-                    "previousStatus" to assignment.status,
-                    "newStatus" to AssignmentStatus.PENDING_QC.name,
-                    "actorUid" to uid,
-                    "actorName" to actor.displayName.take(80),
-                    "notes" to (cleanNotes?.take(500) ?: "Tahap ${assignment.stageName} selesai & dikirim ke QC"),
-                    "createdAt" to FieldValue.serverTimestamp()
+                if (!cleanNotes.isNullOrBlank()) asgUpdate["workNotes"] = cleanNotes
+
+                tx.update(asgRef, asgUpdate)
+                if (shoeSnap.exists()) {
+                    tx.update(
+                        shoeRef,
+                        mapOf(
+                            "status" to ShoeStatus.PENDING_QC.name,
+                            "updatedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                tx.set(
+                    db.collection("stage_progress_history").document(central.newCloudId("sthist")),
+                    compactMap(
+                        "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                        "orderId" to assignment.orderId,
+                        "orderNumber" to assignment.orderNumber,
+                        "shoeId" to assignment.shoeId,
+                        "shoeCode" to assignment.shoeCode,
+                        "assignmentId" to assignment.id,
+                        "stageCode" to assignment.stageCode,
+                        "stageName" to assignment.stageName,
+                        "previousStatus" to serverStatus,
+                        "newStatus" to AssignmentStatus.PENDING_QC.name,
+                        "actorUid" to uid,
+                        "actorName" to actor.displayName.take(80),
+                        "notes" to (cleanNotes?.take(500) ?: "Tahap ${assignment.stageName} selesai & dikirim ke QC"),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.set(
-                db.collection("audit_logs").document(central.newCloudId("log")),
-                central.buildAuditMap(
-                    actorUid = uid,
-                    actorName = actor.displayName,
-                    actorRole = actor.role,
-                    action = "TASK_SUBMITTED_QC",
-                    entityType = "work_assignments",
-                    entityId = assignment.id,
-                    details = "${assignment.shoeCode} - ${assignment.stageName} dikirim ke antrean Quality Control"
+                tx.set(
+                    db.collection("audit_logs").document(central.newCloudId("log")),
+                    central.buildAuditMap(
+                        actorUid = uid,
+                        actorName = actor.displayName,
+                        actorRole = actor.role,
+                        action = "TASK_SUBMITTED_QC",
+                        entityType = "work_assignments",
+                        entityId = assignment.id,
+                        details = "${assignment.shoeCode} - ${assignment.stageName} dikirim ke antrean Quality Control"
+                    )
                 )
-            )
-            batch.commit().await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

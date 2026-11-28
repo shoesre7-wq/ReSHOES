@@ -254,4 +254,16 @@ interface OwnerFinancialDao {
 
     @Query("DELETE FROM owner_other_financial_entries")
     suspend fun clearOtherFinancialEntriesCache()
+
+    @Query("DELETE FROM owner_expense_categories WHERE code IN (:codes)")
+    suspend fun deleteExpenseCategoriesByCodes(codes: List<String>)
+
+    @Query("DELETE FROM owner_operating_expenses WHERE id IN (:ids)")
+    suspend fun deleteOperatingExpensesByIds(ids: List<String>)
+
+    @Query("DELETE FROM financial_period_snapshots WHERE id IN (:ids)")
+    suspend fun deleteFinancialSnapshotsByIds(ids: List<String>)
+
+    @Query("DELETE FROM owner_other_financial_entries WHERE id IN (:ids)")
+    suspend fun deleteOtherFinancialEntriesByIds(ids: List<String>)
 }

@@ -207,6 +207,63 @@ interface ReShoesDao {
 
     @Query("DELETE FROM archive_batches")
     suspend fun clearArchiveBatchesCache()
+
+    @Query("SELECT * FROM work_photos WHERE id = :id LIMIT 1")
+    suspend fun getWorkPhotoById(id: String): WorkPhotoEntity?
+
+    @Query(
+        "UPDATE work_photos SET storagePath = :storagePath, downloadUrl = :downloadUrl, " +
+            "thumbnailPath = :thumbnailPath, thumbnailUrl = :thumbnailUrl, " +
+            "uploadStatus = :uploadStatus, uploadError = :uploadError WHERE id = :id"
+    )
+    suspend fun updateWorkPhotoUploadState(
+        id: String,
+        storagePath: String?,
+        downloadUrl: String?,
+        thumbnailPath: String?,
+        thumbnailUrl: String?,
+        uploadStatus: String,
+        uploadError: String?
+    )
+
+    @Query("DELETE FROM technicians WHERE id IN (:ids)")
+    suspend fun deleteTechniciansByIds(ids: List<String>)
+
+    @Query("DELETE FROM service_templates WHERE id IN (:ids)")
+    suspend fun deleteServiceTemplatesByIds(ids: List<String>)
+
+    @Query("DELETE FROM orders WHERE id IN (:ids)")
+    suspend fun deleteOrdersByIds(ids: List<String>)
+
+    @Query("DELETE FROM shoes WHERE id IN (:ids)")
+    suspend fun deleteShoesByIds(ids: List<String>)
+
+    @Query("DELETE FROM work_assignments WHERE id IN (:ids)")
+    suspend fun deleteAssignmentsByIds(ids: List<String>)
+
+    @Query("DELETE FROM work_photos WHERE id IN (:ids)")
+    suspend fun deleteWorkPhotosByIds(ids: List<String>)
+
+    @Query("DELETE FROM qc_inspections WHERE id IN (:ids)")
+    suspend fun deleteQcInspectionsByIds(ids: List<String>)
+
+    @Query("DELETE FROM technician_earnings WHERE id IN (:ids)")
+    suspend fun deleteEarningsByIds(ids: List<String>)
+
+    @Query("DELETE FROM payrolls WHERE id IN (:ids)")
+    suspend fun deletePayrollsByIds(ids: List<String>)
+
+    @Query("DELETE FROM payroll_payments WHERE id IN (:ids)")
+    suspend fun deletePayrollPaymentsByIds(ids: List<String>)
+
+    @Query("DELETE FROM financial_adjustments WHERE id IN (:ids)")
+    suspend fun deleteFinancialAdjustmentsByIds(ids: List<String>)
+
+    @Query("DELETE FROM archive_batches WHERE id IN (:ids)")
+    suspend fun deleteArchiveBatchesByIds(ids: List<String>)
+
+    @Query("DELETE FROM audit_logs WHERE id IN (:ids)")
+    suspend fun deleteAuditLogsByIds(ids: List<String>)
 }
 
 @Database(
@@ -237,7 +294,7 @@ interface ReShoesDao {
         WhatsAppMessageLogEntity::class,
         StageProgressHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
@@ -490,6 +547,29 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // Non-destructive additive Firebase Storage & async upload metadata columns
+                // Legacy rows default to uploadStatus='UPLOADED' so historical Base64 photos stay visible
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN storagePath TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN downloadUrl TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN thumbnailPath TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN thumbnailUrl TEXT")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN uploadStatus TEXT NOT NULL DEFAULT 'UPLOADED'")
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN uploadError TEXT")
+
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN storagePath TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN downloadUrl TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN thumbnailPath TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN thumbnailUrl TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN localFilePath TEXT")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN mimeType TEXT NOT NULL DEFAULT 'image/jpeg'")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN fileSizeBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN uploadStatus TEXT NOT NULL DEFAULT 'UPLOADED'")
+                db.execSQL("ALTER TABLE work_photos ADD COLUMN uploadError TEXT")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -497,7 +577,7 @@ abstract class ReShoesDatabase : RoomDatabase() {
                     ReShoesDatabase::class.java,
                     "reshoes_technician_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

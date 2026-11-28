@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.content.Context
 import com.example.data.AppRole
 import com.example.data.ArchiveBatch
 import com.example.data.ArchiveStatus
@@ -16,6 +17,7 @@ import com.example.data.Payroll
 import com.example.data.PayrollPayment
 import com.example.data.PayrollStatus
 import com.example.data.PhotoType
+import com.example.data.PhotoUploadStatus
 import com.example.data.PinAccount
 import com.example.data.ReShoesFinanceRepository
 import com.example.data.ServiceStageConfig
@@ -27,11 +29,14 @@ import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
 import com.example.data.local.JsonCodec
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
+import com.example.util.PreparedWorkPhoto
 import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Cloud-first Firestore write operations for Master Templates, Technicians,
@@ -467,14 +472,16 @@ class FirestoreManagementWrites(
     }
 
     suspend fun recordPayrollPayment(
+        context: Context?,
         actor: PinAccount,
         payroll: Payroll,
         amountRp: Long,
         method: String,
         referenceNote: String,
-        receiptBase64: String?,
+        receiptPhoto: PreparedWorkPhoto?,
         allEarnings: List<TechnicianEarning>
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<WorkPhotoUploadTask?> = withContext(Dispatchers.IO) {
+        val writtenFiles = mutableListOf<File>()
         try {
             val uid = central.requireUid()
             require(actor.appRole == AppRole.OWNER) {
@@ -483,7 +490,54 @@ class FirestoreManagementWrites(
             require(amountRp > 0L) { "Nominal pembayaran harus lebih dari Rp0." }
 
             val payId = central.newCloudId("pmt")
-            val receiptPhotoId = if (!receiptBase64.isNullOrBlank()) central.newCloudId("rcpt") else null
+            var receiptPhotoId: String? = null
+            var uploadTask: WorkPhotoUploadTask? = null
+
+            if (receiptPhoto != null) {
+                require(context != null) { "Konteks aplikasi tidak tersedia untuk menyimpan bukti transfer." }
+                require(receiptPhoto.fileSizeBytes in 1L..OrderPhotoStorage.MAX_COMPRESSED_PHOTO_BYTES) {
+                    "Ukuran foto bukti transfer melebihi batas 2 MB."
+                }
+                val photoId = central.newCloudId("rcpt")
+                receiptPhotoId = photoId
+                val localPath = OrderPhotoStorage.persistWorkPhotoToPrivateStorage(
+                    context = context,
+                    assignmentId = payroll.id,
+                    photoId = photoId,
+                    imageBytes = receiptPhoto.imageBytes,
+                    mimeType = receiptPhoto.mimeType
+                )
+                writtenFiles.add(File(localPath))
+                val localThumbPath = OrderPhotoStorage.persistThumbnailToPrivateStorage(
+                    context = context,
+                    photoId = photoId,
+                    thumbBytes = receiptPhoto.thumbnailBytes
+                )
+                if (localThumbPath != null) writtenFiles.add(File(localThumbPath))
+
+                val storagePath = OrderPhotoStorage.workPhotoStoragePath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    payroll.id,
+                    photoId,
+                    receiptPhoto.mimeType
+                )
+                val thumbnailPath = OrderPhotoStorage.workPhotoThumbnailPath(
+                    WorkshopCloudConstants.WORKSHOP_ID,
+                    payroll.id,
+                    photoId
+                )
+                uploadTask = WorkPhotoUploadTask(
+                    photoId = photoId,
+                    assignmentId = payroll.id,
+                    localFilePath = localPath,
+                    localThumbPath = localThumbPath,
+                    storagePath = storagePath,
+                    thumbnailPath = thumbnailPath,
+                    mimeType = receiptPhoto.mimeType,
+                    fileSizeBytes = receiptPhoto.fileSizeBytes
+                )
+            }
+
             val payrollRef = db.collection("payrolls").document(payroll.id)
 
             val newOutstanding = db.runTransaction { tx ->
@@ -497,7 +551,8 @@ class FirestoreManagementWrites(
                     "Nominal pembayaran melebihi sisa outstanding (${Formatters.formatRupiah(curOut)})."
                 }
 
-                if (receiptPhotoId != null && !receiptBase64.isNullOrBlank()) {
+                val taskForDoc = uploadTask
+                if (receiptPhotoId != null && taskForDoc != null) {
                     tx.set(
                         db.collection("work_photos").document(receiptPhotoId),
                         compactMap(
@@ -505,11 +560,18 @@ class FirestoreManagementWrites(
                             "assignmentId" to payroll.id,
                             "shoeCode" to payroll.periodMonth,
                             "photoType" to PhotoType.PAYROLL_RECEIPT.name,
-                            "imageBase64" to receiptBase64.take(450_000),
+                            "imageBase64" to "",
+                            "storagePath" to taskForDoc.storagePath,
+                            "thumbnailPath" to taskForDoc.thumbnailPath,
+                            "localFilePath" to taskForDoc.localFilePath.take(300),
+                            "mimeType" to taskForDoc.mimeType.take(50),
+                            "fileSizeBytes" to taskForDoc.fileSizeBytes,
+                            "uploadStatus" to PhotoUploadStatus.UPLOADING.name,
                             "caption" to "Bukti transfer ${payroll.technicianName} (${Formatters.formatRupiah(amountRp)})",
                             "uploadedByUid" to uid,
                             "uploadedByName" to actor.displayName.take(80),
-                            "createdAt" to FieldValue.serverTimestamp()
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
                 }
@@ -576,10 +638,11 @@ class FirestoreManagementWrites(
                 }
                 batch.commit().await()
             }
-            Result.success(Unit)
+            Result.success(uploadTask)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            writtenFiles.forEach { runCatching { it.delete() } }
             handleFirestoreError(e, FirestoreOperationType.WRITE, "payroll_payments", auth)
             Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
         }

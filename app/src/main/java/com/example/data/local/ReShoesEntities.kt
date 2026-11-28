@@ -301,7 +301,16 @@ data class WorkPhotoEntity(
     val caption: String?,
     val uploadedById: String,
     val uploadedByName: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val storagePath: String? = null,
+    val downloadUrl: String? = null,
+    val thumbnailPath: String? = null,
+    val thumbnailUrl: String? = null,
+    val localFilePath: String? = null,
+    val mimeType: String = "image/jpeg",
+    val fileSizeBytes: Long = 0L,
+    val uploadStatus: String = "UPLOADED",
+    val uploadError: String? = null
 ) {
     fun toDomain(): WorkPhoto = WorkPhoto(
         id = id,
@@ -313,7 +322,16 @@ data class WorkPhotoEntity(
         caption = caption,
         uploadedById = uploadedById,
         uploadedByName = uploadedByName,
-        createdAt = createdAt
+        createdAt = createdAt,
+        storagePath = storagePath,
+        downloadUrl = downloadUrl,
+        thumbnailPath = thumbnailPath,
+        thumbnailUrl = thumbnailUrl,
+        localFilePath = localFilePath,
+        mimeType = mimeType,
+        fileSizeBytes = fileSizeBytes,
+        uploadStatus = uploadStatus,
+        uploadError = uploadError
     )
 }
 

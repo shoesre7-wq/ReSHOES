@@ -262,11 +262,21 @@ service cloud.firestore {
              isOptStr(data, 'shoeId', 128) &&
              isOptStr(data, 'shoeCode', 50) &&
              data.photoType in ['BEFORE', 'PROCESS', 'AFTER', 'QC_EVIDENCE', 'SHOE_INITIAL', 'PAYROLL_RECEIPT'] &&
-             data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 450000 &&
+             (!('imageBase64' in data) || data.imageBase64 == '') &&
+             isOptStr(data, 'storagePath', 400) &&
+             isOptStr(data, 'downloadUrl', 1000) &&
+             isOptStr(data, 'thumbnailPath', 400) &&
+             isOptStr(data, 'thumbnailUrl', 1000) &&
+             isOptStr(data, 'localFilePath', 300) &&
+             (!('mimeType' in data) || (data.mimeType is string && data.mimeType in ['image/jpeg', 'image/jpg', 'image/webp', 'image/png'])) &&
+             (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2097152)) &&
+             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED'] &&
+             isOptStr(data, 'uploadError', 400) &&
              isOptStr(data, 'caption', 200) &&
-             data.uploadedByUid is string && data.uploadedByUid == request.auth.uid &&
+             data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
              data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 80 &&
-             isValidTs(data.createdAt);
+             isValidTs(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTs(data.updatedAt));
     }
 
     function isValidOrderPhoto(data) {
@@ -274,15 +284,34 @@ service cloud.firestore {
              data.orderId is string && isValidId(data.orderId) &&
              isOptStr(data, 'shoeId', 128) &&
              isOptStr(data, 'filePath', 300) &&
-             data.thumbnailBase64 is string && data.thumbnailBase64.size() >= 10 && data.thumbnailBase64.size() <= 450000 &&
-             data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 50 &&
-             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 20000000 &&
+             (!('thumbnailBase64' in data) || data.thumbnailBase64 == '') &&
+             isOptStr(data, 'storagePath', 400) &&
+             isOptStr(data, 'downloadUrl', 1000) &&
+             isOptStr(data, 'thumbnailPath', 400) &&
+             isOptStr(data, 'thumbnailUrl', 1000) &&
+             data.uploadStatus in ['PENDING', 'UPLOADING', 'UPLOADED', 'FAILED'] &&
+             isOptStr(data, 'uploadError', 400) &&
+             data.mimeType is string && data.mimeType in ['image/jpeg', 'image/jpg', 'image/webp', 'image/png'] &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2097152 &&
              data.docType in ['INITIAL_CONDITION', 'PROCESS', 'FINAL_RESULT'] &&
              data.isPrimary is bool &&
              isOptStr(data, 'caption', 200) &&
-             data.uploadedByUid is string && data.uploadedByUid == request.auth.uid &&
+             data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
              data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 80 &&
-             isValidTs(data.createdAt);
+             isValidTs(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTs(data.updatedAt));
+    }
+
+    function canFinalizePhotoUpload(changed) {
+      return changed.hasOnly(['storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'uploadStatus', 'uploadError', 'updatedAt']) &&
+             ('uploadStatus' in existing()) &&
+             existing().uploadStatus in ['PENDING', 'UPLOADING', 'FAILED'] &&
+             incoming().workshopId == existing().workshopId &&
+             incoming().uploadedByUid == existing().uploadedByUid &&
+             incoming().createdAt == existing().createdAt &&
+             (incoming().uploadStatus != 'UPLOADED' ||
+               (incoming().storagePath is string && incoming().storagePath.size() >= 5 &&
+                incoming().downloadUrl is string && incoming().downloadUrl.size() >= 10));
     }
 
     function isValidQcInspection(data) {
@@ -784,20 +813,31 @@ service cloud.firestore {
       allow get: if isActiveMember() && isValidId(photoId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isActiveMember() && isValidId(photoId) &&
-                       incoming().keys().hasAll(['workshopId', 'assignmentId', 'photoType', 'imageBase64', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'photoType', 'imageBase64', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       incoming().uploadedByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['workshopId', 'assignmentId', 'photoType', 'uploadStatus', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'photoType', 'imageBase64', 'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'localFilePath', 'mimeType', 'fileSizeBytes', 'uploadStatus', 'uploadError', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
                        isValidWorkPhoto(incoming());
-      allow update, delete: if false;
+      allow update: if isActiveMember() && isValidId(photoId) &&
+                       (existing().uploadedByUid == request.auth.uid || isManager()) &&
+                       isValidWorkPhoto(incoming()) &&
+                       incoming().assignmentId == existing().assignmentId &&
+                       canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys());
+      allow delete: if false;
     }
 
     match /order_photos/{photoId} {
       allow get: if isActiveMember() && isValidId(photoId) && isMissingOrWorkshop();
       allow list: if isActiveMember() && isWorkshop(existing());
       allow create: if isManager() && isValidId(photoId) &&
-                       incoming().keys().hasAll(['workshopId', 'orderId', 'thumbnailBase64', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['workshopId', 'orderId', 'shoeId', 'filePath', 'thumbnailBase64', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       incoming().uploadedByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['workshopId', 'orderId', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadStatus', 'uploadedByUid', 'uploadedByName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['workshopId', 'orderId', 'shoeId', 'filePath', 'thumbnailBase64', 'storagePath', 'downloadUrl', 'thumbnailPath', 'thumbnailUrl', 'mimeType', 'fileSizeBytes', 'docType', 'isPrimary', 'uploadStatus', 'uploadError', 'caption', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
                        isValidOrderPhoto(incoming());
-      allow update, delete: if false;
+      allow update: if isManager() && isValidId(photoId) &&
+                       isValidOrderPhoto(incoming()) &&
+                       incoming().orderId == existing().orderId &&
+                       canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys());
+      allow delete: if false;
     }
 
     match /qc_inspections/{inspectionId} {

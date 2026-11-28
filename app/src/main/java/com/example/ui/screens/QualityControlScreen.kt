@@ -70,11 +70,14 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
+import com.example.util.PreparedWorkPhoto
 
 @Composable
 fun QualityControlScreen(
     uiState: ReShoesUiState,
-    onProcessQc: (WorkAssignment, String, String, Boolean, String, String, String?) -> Unit,
+    onProcessQc: (WorkAssignment, String, String, Boolean, String, String, PreparedWorkPhoto?) -> Unit,
+    onRetryWorkPhoto: (WorkPhoto) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeTab by remember { mutableStateOf("QUEUE") }
@@ -183,15 +186,21 @@ fun QualityControlScreen(
             candidateInspectors = candidateInspectors,
             onDismiss = { inspectingAssignment = null },
             onPhotoClick = { previewPhoto = it },
-            onSubmitDecision = { inspectorId, inspectorName, approved, notes, rejectReason, evidenceBase64 ->
-                onProcessQc(target, inspectorId, inspectorName, approved, notes, rejectReason, evidenceBase64)
+            onRetryWorkPhoto = onRetryWorkPhoto,
+            onSubmitDecision = { inspectorId, inspectorName, approved, notes, rejectReason, evidencePhoto ->
+                onProcessQc(target, inspectorId, inspectorName, approved, notes, rejectReason, evidencePhoto)
                 inspectingAssignment = null
             }
         )
     }
 
     if (previewPhoto != null) {
-        FullScreenPhotoDialog(photo = previewPhoto!!, onDismiss = { previewPhoto = null })
+        val currentPreview = previewPhoto!!
+        FullScreenPhotoDialog(
+            photo = currentPreview,
+            onRetryUpload = { onRetryWorkPhoto(currentPreview) },
+            onDismiss = { previewPhoto = null }
+        )
     }
 }
 
@@ -317,12 +326,13 @@ private fun QcInspectionDialog(
     candidateInspectors: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onPhotoClick: (WorkPhoto) -> Unit,
-    onSubmitDecision: (String, String, Boolean, String, String, String?) -> Unit
+    onRetryWorkPhoto: (WorkPhoto) -> Unit,
+    onSubmitDecision: (String, String, Boolean, String, String, PreparedWorkPhoto?) -> Unit
 ) {
     val context = LocalContext.current
     var notes by remember { mutableStateOf("") }
     var rejectReason by remember { mutableStateOf("") }
-    var evidenceBase64 by remember { mutableStateOf<String?>(null) }
+    var evidencePhoto by remember { mutableStateOf<PreparedWorkPhoto?>(null) }
     val selectedInspector = remember(candidateInspectors) { candidateInspectors.first() }
     var errorTip by remember { mutableStateOf<String?>(null) }
 
@@ -330,7 +340,21 @@ private fun QcInspectionDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            evidenceBase64 = Formatters.compressUriToBase64(context, uri)
+            when (
+                val res = OrderPhotoStorage.validateAndPrepareWorkPhotoFromUri(
+                    context = context,
+                    uri = uri,
+                    caption = "Bukti QC ${assignment.shoeCode}"
+                )
+            ) {
+                is OrderPhotoStorage.WorkPhotoValidationResult.Valid -> {
+                    evidencePhoto = res.photo
+                    errorTip = null
+                }
+                is OrderPhotoStorage.WorkPhotoValidationResult.Invalid -> {
+                    errorTip = res.message
+                }
+            }
         }
     }
 
@@ -381,7 +405,12 @@ private fun QcInspectionDialog(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(photos, key = { it.id }) { p ->
-                            WorkPhotoThumbnail(photo = p, size = 76.dp, onClick = { onPhotoClick(p) })
+                            WorkPhotoThumbnail(
+                                photo = p,
+                                size = 76.dp,
+                                onRetryUpload = { onRetryWorkPhoto(p) },
+                                onClick = { onPhotoClick(p) }
+                            )
                         }
                     }
                 } else {
@@ -409,7 +438,7 @@ private fun QcInspectionDialog(
                 )
 
                 SecondaryButton(
-                    text = if (evidenceBase64 == null) "Lampirkan Foto Bukti QC" else "Foto Bukti QC Siap Diunggah",
+                    text = if (evidencePhoto == null) "Lampirkan Foto Bukti QC" else "Foto Bukti QC Siap Diunggah (${(evidencePhoto!!.fileSizeBytes / 1024L).coerceAtLeast(1L)} KB)",
                     icon = Icons.Outlined.AddAPhoto,
                     onClick = {
                         evidencePicker.launch(
@@ -445,14 +474,14 @@ private fun QcInspectionDialog(
                         if (rejectReason.trim().length < 3) {
                             errorTip = "Isi alasan penolakan minimal 3 karakter sebelum menolak."
                         } else {
-                            onSubmitDecision(selectedInspector.first, selectedInspector.second, false, notes, rejectReason, evidenceBase64)
+                            onSubmitDecision(selectedInspector.first, selectedInspector.second, false, notes, rejectReason, evidencePhoto)
                         }
                     },
                     modifier = Modifier.testTag("qc_reject_button")
                 )
                 Button(
                     onClick = {
-                        onSubmitDecision(selectedInspector.first, selectedInspector.second, true, notes, "", evidenceBase64)
+                        onSubmitDecision(selectedInspector.first, selectedInspector.second, true, notes, "", evidencePhoto)
                     },
                     shape = RoundedCornerShape(AppRadius.Lg),
                     colors = ButtonDefaults.buttonColors(

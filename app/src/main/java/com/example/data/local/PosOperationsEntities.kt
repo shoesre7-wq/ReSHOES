@@ -34,7 +34,13 @@ data class OrderPhotoEntity(
     val caption: String?,
     val uploadedById: String,
     val uploadedByName: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val storagePath: String? = null,
+    val downloadUrl: String? = null,
+    val thumbnailPath: String? = null,
+    val thumbnailUrl: String? = null,
+    val uploadStatus: String = "UPLOADED",
+    val uploadError: String? = null
 ) {
     fun toDomain(): OrderPhoto = OrderPhoto(
         id = id,
@@ -49,7 +55,13 @@ data class OrderPhotoEntity(
         caption = caption,
         uploadedById = uploadedById,
         uploadedByName = uploadedByName,
-        createdAt = createdAt
+        createdAt = createdAt,
+        storagePath = storagePath,
+        downloadUrl = downloadUrl,
+        thumbnailPath = thumbnailPath,
+        thumbnailUrl = thumbnailUrl,
+        uploadStatus = uploadStatus,
+        uploadError = uploadError
     )
 }
 
@@ -270,4 +282,34 @@ interface PosOperationsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStageProgressHistoryList(items: List<StageProgressHistoryEntity>)
+
+    @Query("SELECT * FROM order_photos WHERE id = :id LIMIT 1")
+    suspend fun getOrderPhotoById(id: String): OrderPhotoEntity?
+
+    @Query(
+        "UPDATE order_photos SET storagePath = :storagePath, downloadUrl = :downloadUrl, " +
+            "thumbnailPath = :thumbnailPath, thumbnailUrl = :thumbnailUrl, " +
+            "uploadStatus = :uploadStatus, uploadError = :uploadError WHERE id = :id"
+    )
+    suspend fun updateOrderPhotoUploadState(
+        id: String,
+        storagePath: String?,
+        downloadUrl: String?,
+        thumbnailPath: String?,
+        thumbnailUrl: String?,
+        uploadStatus: String,
+        uploadError: String?
+    )
+
+    @Query("DELETE FROM order_photos WHERE id IN (:ids)")
+    suspend fun deleteOrderPhotosByIds(ids: List<String>)
+
+    @Query("DELETE FROM whatsapp_templates WHERE templateKey IN (:keys)")
+    suspend fun deleteWhatsAppTemplatesByKeys(keys: List<String>)
+
+    @Query("DELETE FROM whatsapp_message_logs WHERE id IN (:ids)")
+    suspend fun deleteWhatsAppMessageLogsByIds(ids: List<String>)
+
+    @Query("DELETE FROM stage_progress_history WHERE id IN (:ids)")
+    suspend fun deleteStageProgressHistoryByIds(ids: List<String>)
 }

@@ -29,15 +29,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,13 +63,18 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.WorkPhoto
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppComponentSize
@@ -75,6 +83,7 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
+import java.io.File
 
 /**
  * Standardized Dark Theme OutlinedTextField color tokens.
@@ -752,41 +761,127 @@ fun QcPassRateCard(
 fun WorkPhotoThumbnail(
     photo: WorkPhoto,
     size: Dp = 80.dp,
+    onRetryUpload: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val bmp: Bitmap? = remember(photo.imageBase64) {
-        Formatters.decodeBase64ToBitmap(photo.imageBase64)
+    val context = LocalContext.current
+    val remoteOrFileModel: Any? = remember(photo.id, photo.thumbnailUrl, photo.localFilePath, photo.downloadUrl) {
+        val localPath = photo.localFilePath
+        when {
+            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
+            !localPath.isNullOrBlank() && File(localPath).exists() -> File(localPath)
+            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
+            else -> null
+        }
+    }
+    val legacyBmp: Bitmap? = remember(photo.id, photo.imageBase64, remoteOrFileModel) {
+        if (remoteOrFileModel != null) null
+        else photo.imageBase64.takeIf { it.isNotBlank() }?.let { Formatters.decodeBase64ToBitmap(it) }
     }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(size)
-            .clickable(onClick = onClick)
+            .clickable(onClick = {
+                if (photo.isFailedUpload && onRetryUpload != null) onRetryUpload() else onClick()
+            })
     ) {
         Box(
             modifier = Modifier
                 .size(size)
                 .clip(RoundedCornerShape(AppRadius.Lg))
                 .background(AppColors.SurfaceSecondary)
-                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Lg)),
+                .border(
+                    1.dp,
+                    if (photo.isFailedUpload) AppColors.Error else AppColors.BorderDefault,
+                    RoundedCornerShape(AppRadius.Lg)
+                ),
             contentAlignment = Alignment.Center
         ) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = photo.photoType,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text("Foto", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
+            when {
+                remoteOrFileModel != null -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(remoteOrFileModel)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = photo.photoType,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                legacyBmp != null -> {
+                    Image(
+                        bitmap = legacyBmp.asImageBitmap(),
+                        contentDescription = photo.photoType,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Outlined.HideImage,
+                        contentDescription = "Foto belum tersedia",
+                        tint = AppColors.TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (photo.isUploading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.Background.copy(alpha = 0.82f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.6.dp,
+                        color = AppColors.PrimaryHover
+                    )
+                }
+            } else if (photo.isFailedUpload) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AppColors.Background.copy(alpha = 0.52f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (onRetryUpload != null) Icons.Outlined.Refresh else Icons.Outlined.ErrorOutline,
+                        contentDescription = "Upload gagal, ketuk coba lagi",
+                        tint = AppColors.Error,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(AppColors.ErrorContainer.copy(alpha = 0.92f))
+                        .padding(vertical = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (onRetryUpload != null) "Coba Lagi" else "Gagal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppColors.Error,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
         Text(
             text = photo.photoType.replace("_", " "),
             style = MaterialTheme.typography.labelSmall,
-            color = AppColors.TextSecondary,
+            color = if (photo.isFailedUpload) AppColors.Error else AppColors.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -796,9 +891,24 @@ fun WorkPhotoThumbnail(
 @Composable
 fun FullScreenPhotoDialog(
     photo: WorkPhoto,
+    onRetryUpload: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val bmp = remember(photo.imageBase64) { Formatters.decodeBase64ToBitmap(photo.imageBase64) }
+    val context = LocalContext.current
+    // Full-resolution photo is fetched ONLY when opened in full-screen view
+    val fullModel: Any? = remember(photo.id, photo.downloadUrl, photo.localFilePath, photo.thumbnailUrl) {
+        val localPath = photo.localFilePath
+        when {
+            !photo.downloadUrl.isNullOrBlank() -> photo.downloadUrl
+            !localPath.isNullOrBlank() && File(localPath).exists() -> File(localPath)
+            !photo.thumbnailUrl.isNullOrBlank() -> photo.thumbnailUrl
+            else -> null
+        }
+    }
+    val legacyBmp = remember(photo.id, photo.imageBase64, fullModel) {
+        if (fullModel != null) null
+        else photo.imageBase64.takeIf { it.isNotBlank() }?.let { Formatters.decodeBase64ToBitmap(it) }
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -831,17 +941,62 @@ fun FullScreenPhotoDialog(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = photo.caption ?: photo.photoType,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(420.dp)
-                            .clip(RoundedCornerShape(AppRadius.Modal))
-                            .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
-                    )
+                when {
+                    fullModel != null -> {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(fullModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = photo.caption ?: photo.photoType,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(AppRadius.Modal))
+                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                        )
+                    }
+                    legacyBmp != null -> {
+                        Image(
+                            bitmap = legacyBmp.asImageBitmap(),
+                            contentDescription = photo.caption ?: photo.photoType,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(AppRadius.Modal))
+                                .border(1.dp, AppColors.BorderDefault, RoundedCornerShape(AppRadius.Modal))
+                        )
+                    }
+                    else -> {
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Card),
+                            border = BorderStroke(1.dp, AppColors.BorderDefault),
+                            modifier = Modifier.padding(AppSpacing.Lg)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(AppSpacing.Lg),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HideImage,
+                                    contentDescription = "Foto tidak tersedia",
+                                    tint = AppColors.TextMuted,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = if (photo.isUploading) "Foto sedang diunggah ke Firebase Storage..."
+                                    else "File foto belum tersedia.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -859,11 +1014,40 @@ fun FullScreenPhotoDialog(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
+                val statusLabel = when {
+                    photo.isUploading -> "Mengunggah..."
+                    photo.isFailedUpload -> "Upload Gagal"
+                    else -> "Tersimpan di Cloud"
+                }
                 Text(
-                    text = "Diunggah oleh ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)}",
+                    text = "Diunggah oleh ${photo.uploadedByName} • ${Formatters.formatDateTime(photo.createdAt)} • $statusLabel",
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = AppColors.TextMuted
+                    color = if (photo.isFailedUpload) AppColors.Error else AppColors.TextMuted,
+                    textAlign = TextAlign.Center
                 )
+                if (photo.isFailedUpload) {
+                    if (!photo.uploadError.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = photo.uploadError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.Error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (onRetryUpload != null) {
+                        Spacer(Modifier.height(10.dp))
+                        PrimaryButton(
+                            text = "Coba Lagi Upload",
+                            icon = Icons.Outlined.Refresh,
+                            onClick = {
+                                onRetryUpload()
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("work_photo_retry_button")
+                        )
+                    }
+                }
             }
         }
     }

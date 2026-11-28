@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -137,6 +138,7 @@ fun OrdersScreen(
         errorMessage: String?,
         toastMessage: String?
     ) -> Unit,
+    onRetryOrderPhoto: (OrderPhoto) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -145,6 +147,8 @@ fun OrdersScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
+    var visibleCount by remember(searchQuery, showArchived) { mutableIntStateOf(20) }
+    var photoAddError by remember { mutableStateOf<String?>(null) }
     var selectedQrShoe by remember { mutableStateOf<Shoe?>(null) }
     var paymentOrder by remember { mutableStateOf<Order?>(null) }
     var editingFinancialShoe by remember { mutableStateOf<Shoe?>(null) }
@@ -158,23 +162,39 @@ fun OrdersScreen(
         val targetPair = targetOrderShoeForAddPhoto
         if (uri != null && targetPair != null) {
             val (targetOrder, targetShoe) = targetPair
-            val hasExistingForTarget = uiState.orderPhotos.any { photo ->
-                photo.orderId == targetOrder.id &&
-                    (if (targetShoe != null) photo.shoeId == targetShoe.id else photo.shoeId == null)
+            val existingForOrder = uiState.orderPhotos.filter { it.orderId == targetOrder.id }
+            val hasExistingForTarget = existingForOrder.any { photo ->
+                if (targetShoe != null) photo.shoeId == targetShoe.id else photo.shoeId == null
             }
             val caption = if (targetShoe != null) {
                 "${targetShoe.shoeCode} ${targetShoe.brand}".trim()
             } else {
                 "Foto Tambahan Order ${targetOrder.orderNumber}"
             }
-            val res = OrderPhotoStorage.validateAndPrepareFromUri(
-                context = context,
-                uri = uri,
-                isPrimary = !hasExistingForTarget,
-                caption = caption
-            )
-            if (res is OrderPhotoStorage.ValidationResult.Valid) {
-                onAddPhotosToOrder(context.applicationContext, targetOrder, targetShoe, listOf(res.photo))
+            when (
+                val res = OrderPhotoStorage.validateAndPrepareFromUri(
+                    context = context,
+                    uri = uri,
+                    isPrimary = !hasExistingForTarget,
+                    caption = caption
+                )
+            ) {
+                is OrderPhotoStorage.ValidationResult.Valid -> {
+                    val limitError = OrderPhotoStorage.validateTransactionPhotoLimits(
+                        existingCount = existingForOrder.size,
+                        existingTotalBytes = existingForOrder.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
+                        newPhotoSizes = listOf(res.photo.fileSizeBytes)
+                    )
+                    if (limitError != null) {
+                        photoAddError = limitError
+                    } else {
+                        photoAddError = null
+                        onAddPhotosToOrder(context.applicationContext, targetOrder, targetShoe, listOf(res.photo))
+                    }
+                }
+                is OrderPhotoStorage.ValidationResult.Invalid -> {
+                    photoAddError = res.message
+                }
             }
         }
         targetOrderShoeForAddPhoto = null
@@ -189,6 +209,9 @@ fun OrdersScreen(
                     ord.customerName.contains(searchQuery, ignoreCase = true) ||
                     (ord.customerPhone?.contains(searchQuery, ignoreCase = true) == true)
             }
+    }
+    val paginatedOrders = remember(displayedOrders, visibleCount) {
+        displayedOrders.take(visibleCount)
     }
 
     Column(
@@ -284,6 +307,40 @@ fun OrdersScreen(
             HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
         }
 
+        if (!photoAddError.isNullOrBlank()) {
+            Surface(
+                color = AppColors.ErrorContainer,
+                shape = RoundedCornerShape(AppRadius.Md),
+                border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = photoAddError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.Error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { photoAddError = null },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Tutup galat foto",
+                            tint = AppColors.Error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(AppSpacing.Md),
@@ -298,7 +355,7 @@ fun OrdersScreen(
                     )
                 }
             } else {
-                items(displayedOrders, key = { it.id }) { order ->
+                items(paginatedOrders, key = { it.id }) { order ->
                     val orderShoes = remember(uiState.shoes, order.id) {
                         uiState.shoes.filter { it.orderId == order.id }
                     }
@@ -379,7 +436,8 @@ fun OrdersScreen(
                                             OrderPhotoThumbnailBox(
                                                 photo = p,
                                                 size = 48.dp,
-                                                onClick = { fullScreenPhotoPair = p to order.orderNumber }
+                                                onClick = { fullScreenPhotoPair = p to order.orderNumber },
+                                                onRetryUpload = { onRetryOrderPhoto(p) }
                                             )
                                         }
                                     }
@@ -564,7 +622,8 @@ fun OrdersScreen(
                                                     size = 48.dp,
                                                     onClick = {
                                                         fullScreenPhotoPair = p to "${order.orderNumber} • ${shoe.shoeCode}"
-                                                    }
+                                                    },
+                                                    onRetryUpload = { onRetryOrderPhoto(p) }
                                                 )
                                             }
                                         }
@@ -578,6 +637,18 @@ fun OrdersScreen(
                                 }
                             }
                         }
+                    }
+                }
+                if (visibleCount < displayedOrders.size) {
+                    item(key = "orders_load_more") {
+                        val remaining = displayedOrders.size - visibleCount
+                        SecondaryButton(
+                            text = "Muat Lebih Banyak ($remaining transaksi tersisa)",
+                            onClick = { visibleCount += 20 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("orders_load_more_button")
+                        )
                     }
                 }
             }
@@ -624,6 +695,7 @@ fun OrdersScreen(
             orderPhotos = uiState.orderPhotos.filter { it.orderId == ord.id },
             uiState = uiState,
             onRecordWhatsAppLog = onRecordWhatsAppLog,
+            onRetryOrderPhoto = onRetryOrderPhoto,
             onDismiss = { receiptDialogOrder = null }
         )
     }
@@ -632,6 +704,7 @@ fun OrdersScreen(
         OrderPhotoFullScreenDialog(
             photo = photo,
             orderNumber = orderNum,
+            onRetryUpload = { onRetryOrderPhoto(photo) },
             onDismiss = { fullScreenPhotoPair = null }
         )
     }
@@ -851,10 +924,20 @@ fun CreateOrderDialog(
             )
         ) {
             is OrderPhotoStorage.ValidationResult.Valid -> {
-                pendingPhotos.add(res.photo.copy(targetShoeIndex = targetIdx))
-                photoErrorText = null
-                photoErrorShoeIndex = null
-                validationError = null
+                val limitErr = OrderPhotoStorage.validateTransactionPhotoLimits(
+                    existingCount = pendingPhotos.size,
+                    existingTotalBytes = pendingPhotos.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
+                    newPhotoSizes = listOf(res.photo.fileSizeBytes)
+                )
+                if (limitErr != null) {
+                    photoErrorShoeIndex = targetIdx
+                    photoErrorText = limitErr
+                } else {
+                    pendingPhotos.add(res.photo.copy(targetShoeIndex = targetIdx))
+                    photoErrorText = null
+                    photoErrorShoeIndex = null
+                    validationError = null
+                }
             }
             is OrderPhotoStorage.ValidationResult.Invalid -> {
                 photoErrorShoeIndex = targetIdx
@@ -984,11 +1067,19 @@ fun CreateOrderDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Daftar Sepatu (${shoes.size})",
-                        style = MaterialTheme.typography.titleMedium.tabular(),
-                        color = AppColors.TextPrimary
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Daftar Sepatu (${shoes.size})",
+                            style = MaterialTheme.typography.titleMedium.tabular(),
+                            color = AppColors.TextPrimary
+                        )
+                        val totalMb = pendingPhotos.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }.toDouble() / (1024.0 * 1024.0)
+                        Text(
+                            text = "Foto transaksi: ${pendingPhotos.size}/${OrderPhotoStorage.MAX_PHOTOS_PER_TRANSACTION} • ${String.format("%.1f", totalMb)}/15.0 MB (maks 2 MB/foto)",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = if (pendingPhotos.size >= OrderPhotoStorage.MAX_PHOTOS_PER_TRANSACTION) AppColors.Warning else AppColors.TextMuted
+                        )
+                    }
                     TextButton(
                         onClick = {
                             val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.REGLUE)
@@ -1261,8 +1352,17 @@ fun CreateOrderDialog(
                                     if (shoePhotos.isNotEmpty()) {
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             items(shoePhotos, key = { it.localId }) { photoItem ->
-                                                val bmp = remember(photoItem.localId, photoItem.thumbnailBase64) {
-                                                    Formatters.decodeBase64ToBitmap(photoItem.thumbnailBase64)
+                                                val bmp = remember(photoItem.localId, photoItem.thumbnailBytes, photoItem.thumbnailBase64) {
+                                                    val bytes = when {
+                                                        photoItem.thumbnailBytes.isNotEmpty() -> photoItem.thumbnailBytes
+                                                        photoItem.jpegBytes.isNotEmpty() -> photoItem.jpegBytes
+                                                        else -> null
+                                                    }
+                                                    if (bytes != null) {
+                                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                    } else {
+                                                        Formatters.decodeBase64ToBitmap(photoItem.thumbnailBase64)
+                                                    }
                                                 }
                                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                     Box(

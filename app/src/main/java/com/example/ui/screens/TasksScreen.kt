@@ -83,13 +83,15 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
+import com.example.util.PreparedWorkPhoto
 import java.io.File
 
 @Composable
 fun TasksScreen(
     uiState: ReShoesUiState,
     onStartTask: (WorkAssignment) -> Unit,
-    onUploadPhoto: (WorkAssignment, PhotoType, String, String) -> Unit,
+    onUploadPhoto: (WorkAssignment, PhotoType, PreparedWorkPhoto, String) -> Unit,
     onSubmitToQc: (WorkAssignment, String, () -> Unit) -> Unit,
     onReassignTask: (WorkAssignment, Technician, String) -> Unit,
     onRecordWhatsAppLog: (
@@ -107,6 +109,8 @@ fun TasksScreen(
         errorMessage: String?,
         toastMessage: String?
     ) -> Unit,
+    onRetryWorkPhoto: (WorkPhoto) -> Unit = {},
+    onRetryOrderPhoto: (OrderPhoto) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var statusFilter by remember { mutableStateOf("ACTIVE") }
@@ -230,9 +234,11 @@ fun TasksScreen(
             canReassign = uiState.isManager,
             onDismiss = { selectedAssignmentId = null },
             onStartTask = { onStartTask(selectedAssignment) },
-            onUploadPhoto = { type, base64, caption ->
-                onUploadPhoto(selectedAssignment, type, base64, caption)
+            onUploadPhoto = { type, preparedPhoto, caption ->
+                onUploadPhoto(selectedAssignment, type, preparedPhoto, caption)
             },
+            onRetryWorkPhoto = onRetryWorkPhoto,
+            onRetryOrderPhoto = onRetryOrderPhoto,
             onSubmitToQc = { notes ->
                 val submitted = selectedAssignment
                 onSubmitToQc(submitted, notes) {
@@ -254,8 +260,10 @@ fun TasksScreen(
     }
 
     if (previewPhoto != null) {
+        val currentPreview = previewPhoto!!
         FullScreenPhotoDialog(
-            photo = previewPhoto!!,
+            photo = currentPreview,
+            onRetryUpload = { onRetryWorkPhoto(currentPreview) },
             onDismiss = { previewPhoto = null }
         )
     }
@@ -264,6 +272,7 @@ fun TasksScreen(
         OrderPhotoFullScreenDialog(
             photo = photo,
             orderNumber = orderNum,
+            onRetryUpload = { onRetryOrderPhoto(photo) },
             onDismiss = { previewOrderPhoto = null }
         )
     }
@@ -380,7 +389,9 @@ private fun TaskDetailDialog(
     canReassign: Boolean,
     onDismiss: () -> Unit,
     onStartTask: () -> Unit,
-    onUploadPhoto: (PhotoType, String, String) -> Unit,
+    onUploadPhoto: (PhotoType, PreparedWorkPhoto, String) -> Unit,
+    onRetryWorkPhoto: (WorkPhoto) -> Unit,
+    onRetryOrderPhoto: (OrderPhoto) -> Unit,
     onSubmitToQc: (String) -> Unit,
     onReassign: (Technician, String) -> Unit,
     onPhotoClick: (WorkPhoto) -> Unit,
@@ -398,12 +409,15 @@ private fun TaskDetailDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val base64 = Formatters.compressUriToBase64(context, uri)
-            if (base64 != null) {
-                onUploadPhoto(selectedPhotoType, base64, "${selectedPhotoType.labelId} - ${assignment.stageName}")
-                photoStatusMsg = null
-            } else {
-                photoStatusMsg = "Gagal mengompresi foto dari galeri"
+            val caption = "${selectedPhotoType.labelId} - ${assignment.stageName}"
+            when (val res = OrderPhotoStorage.validateAndPrepareWorkPhotoFromUri(context, uri, caption)) {
+                is OrderPhotoStorage.WorkPhotoValidationResult.Valid -> {
+                    onUploadPhoto(selectedPhotoType, res.photo, caption)
+                    photoStatusMsg = null
+                }
+                is OrderPhotoStorage.WorkPhotoValidationResult.Invalid -> {
+                    photoStatusMsg = res.message
+                }
             }
         }
     }
@@ -413,12 +427,15 @@ private fun TaskDetailDialog(
     ) { success ->
         val uri = pendingCameraUri
         if (success && uri != null) {
-            val base64 = Formatters.compressUriToBase64(context, uri)
-            if (base64 != null) {
-                onUploadPhoto(selectedPhotoType, base64, "${selectedPhotoType.labelId} - ${assignment.stageName}")
-                photoStatusMsg = null
-            } else {
-                photoStatusMsg = "Gagal mengompresi foto kamera"
+            val caption = "${selectedPhotoType.labelId} - ${assignment.stageName}"
+            when (val res = OrderPhotoStorage.validateAndPrepareWorkPhotoFromUri(context, uri, caption)) {
+                is OrderPhotoStorage.WorkPhotoValidationResult.Valid -> {
+                    onUploadPhoto(selectedPhotoType, res.photo, caption)
+                    photoStatusMsg = null
+                }
+                is OrderPhotoStorage.WorkPhotoValidationResult.Invalid -> {
+                    photoStatusMsg = res.message
+                }
             }
         }
     }
@@ -516,7 +533,8 @@ private fun TaskDetailDialog(
                         OrderPhotoThumbnailBox(
                             photo = primaryOrderPhoto,
                             size = 56.dp,
-                            onClick = primaryOrderPhoto?.let { p -> { onOrderPhotoClick(p) } }
+                            onClick = primaryOrderPhoto?.let { p -> { onOrderPhotoClick(p) } },
+                            onRetryUpload = primaryOrderPhoto?.let { p -> { onRetryOrderPhoto(p) } }
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -613,7 +631,11 @@ private fun TaskDetailDialog(
                     Text("Foto Terunggah (${photos.size})", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(photos, key = { it.id }) { p ->
-                            WorkPhotoThumbnail(photo = p, onClick = { onPhotoClick(p) })
+                            WorkPhotoThumbnail(
+                                photo = p,
+                                onRetryUpload = { onRetryWorkPhoto(p) },
+                                onClick = { onPhotoClick(p) }
+                            )
                         }
                     }
                 }

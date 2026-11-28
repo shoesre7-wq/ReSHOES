@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,10 +37,13 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +64,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +94,7 @@ import com.example.data.local.ReShoesDatabase
 import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.FirestoreCentralRepository
+import com.example.data.remote.ImageUploadQueueState
 import com.example.data.remote.SyncStage
 import com.example.data.remote.attemptAutoGoogleSignIn
 import com.example.data.remote.authStateFlow
@@ -251,6 +257,7 @@ private fun AuthenticatedReShoesWorkspace(
                     auth = Firebase.auth
                 )
                 ReShoesViewModel(
+                    appContext = app,
                     repository = repository,
                     cloudRepo = cloudRepo,
                     isOnlineFlow = ConnectivityMonitor.observeIsOnline(app),
@@ -289,6 +296,11 @@ private fun AuthenticatedReShoesWorkspace(
 
     var currentRoute by rememberSaveable(uiState.currentUserId) { mutableStateOf("dashboard") }
     var showCreateOrderDialog by rememberSaveable { mutableStateOf(false) }
+
+    // Route-scoped real-time listener management (avoids reading unused collections)
+    LaunchedEffect(currentRoute) {
+        viewModel.onRouteChanged(currentRoute)
+    }
 
     val navItems = if (uiState.isManager) {
         listOf(
@@ -471,11 +483,22 @@ private fun AuthenticatedReShoesWorkspace(
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    // Compact Live Connection, Identity & Real-Time Sync Status Strip
+                    // Compact Live Connection, Identity, Async Upload & Real-Time Sync Status Strip
+                    val failedOrderPhotoCount = remember(uiState.orderPhotos) {
+                        uiState.orderPhotos.count { it.isFailedUpload }
+                    }
+                    val failedWorkPhotoCount = remember(uiState.photos) {
+                        uiState.photos.count { it.isFailedUpload }
+                    }
                     CloudSyncStatusStrip(
                         userName = uiState.currentUserName,
                         roleLabel = uiState.activeViewRole.labelId,
-                        syncState = uiState.cloudSyncState
+                        syncState = uiState.cloudSyncState,
+                        uploadState = uiState.imageUploadState,
+                        totalFailedPhotos = failedOrderPhotoCount + failedWorkPhotoCount,
+                        sessionExpired = uiState.sessionExpired,
+                        onRetryAllUploads = { viewModel.retryAllFailedUploads() },
+                        onReauthenticate = performSignOut
                     )
 
                     if (uiState.isBusy) {
@@ -562,8 +585,8 @@ private fun AuthenticatedReShoesWorkspace(
                             "tasks" -> TasksScreen(
                                 uiState = uiState,
                                 onStartTask = { assignment -> viewModel.startAssignment(assignment) },
-                                onUploadPhoto = { assignment, type, base64, caption ->
-                                    viewModel.uploadWorkPhoto(assignment, type, base64, caption)
+                                onUploadPhoto = { assignment, type, preparedPhoto, caption ->
+                                    viewModel.uploadWorkPhoto(assignment, type, preparedPhoto, caption)
                                 },
                                 onSubmitToQc = { assignment, notes, onDone ->
                                     viewModel.submitToQc(assignment, notes, onDone)
@@ -587,11 +610,13 @@ private fun AuthenticatedReShoesWorkspace(
                                         errorMessage = errorMessage,
                                         toastMessage = toastMessage
                                     )
-                                }
+                                },
+                                onRetryWorkPhoto = { photo -> viewModel.retryFailedWorkPhoto(photo) },
+                                onRetryOrderPhoto = { photo -> viewModel.retryFailedOrderPhoto(photo) }
                             )
                             "qc" -> QualityControlScreen(
                                 uiState = uiState,
-                                onProcessQc = { assignment, inspectorId, inspectorName, approved, notes, rejectionReason, evidenceBase64 ->
+                                onProcessQc = { assignment, inspectorId, inspectorName, approved, notes, rejectionReason, evidencePhoto ->
                                     viewModel.processQcInspection(
                                         assignment = assignment,
                                         inspectorId = inspectorId,
@@ -599,9 +624,10 @@ private fun AuthenticatedReShoesWorkspace(
                                         approved = approved,
                                         notes = notes,
                                         rejectionReason = rejectionReason,
-                                        evidenceBase64 = evidenceBase64
+                                        evidencePhoto = evidencePhoto
                                     )
-                                }
+                                },
+                                onRetryWorkPhoto = { photo -> viewModel.retryFailedWorkPhoto(photo) }
                             )
                             "finance" -> FinanceScreen(
                                 uiState = uiState,
@@ -613,8 +639,8 @@ private fun AuthenticatedReShoesWorkspace(
                                 onAddAdjustment = { payroll, amount, reason ->
                                     viewModel.addAdjustment(payroll, amount, reason)
                                 },
-                                onRecordPayment = { payroll, amount, method, ref, receiptBase64 ->
-                                    viewModel.recordPayment(payroll, amount, method, ref, receiptBase64)
+                                onRecordPayment = { payroll, amount, method, ref, receiptPhoto ->
+                                    viewModel.recordPayment(payroll, amount, method, ref, receiptPhoto)
                                 }
                             )
                             "orders" -> OrdersScreen(
@@ -648,6 +674,7 @@ private fun AuthenticatedReShoesWorkspace(
                                         toastMessage = toastMessage
                                     )
                                 },
+                                onRetryOrderPhoto = { photo -> viewModel.retryFailedOrderPhoto(photo) },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "pos_printer_whatsapp" -> PosPrinterWhatsAppScreen(
@@ -825,6 +852,7 @@ private fun AuthenticatedReShoesWorkspace(
                         toastMessage = toastMessage
                     )
                 },
+                onRetryOrderPhoto = { photo -> viewModel.retryFailedOrderPhoto(photo) },
                 onDismiss = { viewModel.clearRecentlyCreatedOrderNumber() }
             )
         }
@@ -835,15 +863,22 @@ private fun AuthenticatedReShoesWorkspace(
 private fun CloudSyncStatusStrip(
     userName: String,
     roleLabel: String,
-    syncState: CloudSyncState
+    syncState: CloudSyncState,
+    uploadState: ImageUploadQueueState,
+    totalFailedPhotos: Int,
+    sessionExpired: Boolean,
+    onRetryAllUploads: () -> Unit,
+    onReauthenticate: () -> Unit
 ) {
     val dotColor = when {
+        sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> AppColors.Error
         !syncState.isOnline -> AppColors.Warning
         syncState.stage == SyncStage.ERROR -> AppColors.Error
         syncState.stage == SyncStage.SYNCING || syncState.stage == SyncStage.PENDING_WRITES -> AppColors.PrimaryHover
         else -> AppColors.Success
     }
     val statusText = when {
+        sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED -> "Sesi Berakhir"
         !syncState.isOnline -> "Offline"
         else -> syncState.stage.labelId
     }
@@ -891,23 +926,122 @@ private fun CloudSyncStatusStrip(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = dotColor,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    if (uploadState.activeUploadCount > 0) {
+                        Surface(
+                            color = AppColors.PrimaryTint,
+                            shape = RoundedCornerShape(AppRadius.Pill),
+                            border = BorderStroke(1.dp, AppColors.Primary.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudUpload,
+                                    contentDescription = "Mengunggah foto",
+                                    tint = AppColors.PrimaryHover,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Upload ${uploadState.activeUploadCount}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = AppColors.PrimaryHover,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else if (totalFailedPhotos > 0) {
+                        Surface(
+                            color = AppColors.ErrorContainer,
+                            shape = RoundedCornerShape(AppRadius.Pill),
+                            border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(AppRadius.Pill))
+                                .clickable(onClick = onRetryAllUploads)
+                                .testTag("retry_all_failed_uploads_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Coba lagi upload foto gagal",
+                                    tint = AppColors.Error,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "$totalFailedPhotos Gagal • Coba Lagi",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = AppColors.Error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = dotColor,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
+
+            if (sessionExpired || syncState.stage == SyncStage.SESSION_EXPIRED) {
+                Surface(
+                    color = AppColors.ErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("session_expired_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpacing.Md, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Warning,
+                            contentDescription = "Sesi berakhir",
+                            tint = AppColors.Error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Sesi akun Google berakhir. Masuk ulang agar sinkronisasi kembali aktif.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.Error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onReauthenticate) {
+                            Text(
+                                text = "Masuk Ulang",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.Error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(
                 thickness = AppComponentSize.BorderHairline,
                 color = AppColors.DividerSubtle

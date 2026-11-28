@@ -69,7 +69,9 @@ import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
+import com.example.util.OrderPhotoStorage
 import com.example.util.PdfReportGenerator
+import com.example.util.PreparedWorkPhoto
 
 @Composable
 fun FinanceScreen(
@@ -78,7 +80,7 @@ fun FinanceScreen(
     onGeneratePayroll: (String) -> Unit,
     onAdvancePayrollStatus: (Payroll, PayrollStatus) -> Unit,
     onAddAdjustment: (Payroll, Long, String) -> Unit,
-    onRecordPayment: (Payroll, Long, String, String, String?) -> Unit,
+    onRecordPayment: (Payroll, Long, String, String, PreparedWorkPhoto?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -391,13 +393,28 @@ fun FinanceScreen(
         var amountStr by remember { mutableStateOf(payPayroll.outstandingRp.coerceAtLeast(0L).toString()) }
         var method by remember { mutableStateOf("Transfer Bank") }
         var refNote by remember { mutableStateOf("") }
-        var receiptBase64 by remember { mutableStateOf<String?>(null) }
+        var receiptPhoto by remember { mutableStateOf<PreparedWorkPhoto?>(null) }
+        var receiptError by remember { mutableStateOf<String?>(null) }
 
         val receiptPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia()
         ) { uri ->
             if (uri != null) {
-                receiptBase64 = Formatters.compressUriToBase64(context, uri)
+                when (
+                    val res = OrderPhotoStorage.validateAndPrepareWorkPhotoFromUri(
+                        context = context,
+                        uri = uri,
+                        caption = "Bukti Bayar Payroll ${payPayroll.technicianName}"
+                    )
+                ) {
+                    is OrderPhotoStorage.WorkPhotoValidationResult.Valid -> {
+                        receiptPhoto = res.photo
+                        receiptError = null
+                    }
+                    is OrderPhotoStorage.WorkPhotoValidationResult.Invalid -> {
+                        receiptError = res.message
+                    }
+                }
             }
         }
 
@@ -437,7 +454,7 @@ fun FinanceScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     SecondaryButton(
-                        text = if (receiptBase64 == null) "Unggah Bukti Bayar (Opsional)" else "Bukti Pembayaran Terpilih",
+                        text = if (receiptPhoto == null) "Unggah Bukti Bayar (Opsional)" else "Bukti Pembayaran Siap (${(receiptPhoto!!.fileSizeBytes / 1024L).coerceAtLeast(1L)} KB)",
                         onClick = {
                             receiptPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -445,6 +462,13 @@ fun FinanceScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (receiptError != null) {
+                        Text(
+                            text = receiptError!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.Error
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -452,7 +476,7 @@ fun FinanceScreen(
                     onClick = {
                         val amt = amountStr.toLongOrNull() ?: 0L
                         if (amt > 0L) {
-                            onRecordPayment(payPayroll, amt, method, refNote, receiptBase64)
+                            onRecordPayment(payPayroll, amt, method, refNote, receiptPhoto)
                             paymentTarget = null
                         }
                     },

@@ -80,6 +80,7 @@ enum class SyncStage(val labelId: String) {
     SYNCED("Tersinkron Real-Time"),
     PENDING_WRITES("Menunggu Kirim"),
     OFFLINE_CACHE("Offline (Cache Lokal)"),
+    SESSION_EXPIRED("Sesi Berakhir"),
     ERROR("Gangguan Sinkronisasi")
 }
 

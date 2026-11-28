@@ -246,7 +246,16 @@ object FirestoreDocumentMappers {
         caption = doc.optStr("caption"),
         uploadedById = doc.str("uploadedByUid"),
         uploadedByName = doc.str("uploadedByName"),
-        createdAt = doc.tsMillis("createdAt")
+        createdAt = doc.tsMillis("createdAt"),
+        storagePath = doc.optStr("storagePath"),
+        downloadUrl = doc.optStr("downloadUrl"),
+        thumbnailPath = doc.optStr("thumbnailPath"),
+        thumbnailUrl = doc.optStr("thumbnailUrl"),
+        localFilePath = doc.optStr("localFilePath"),
+        mimeType = doc.str("mimeType", "image/jpeg"),
+        fileSizeBytes = doc.lng("fileSizeBytes", 0L),
+        uploadStatus = doc.str("uploadStatus", "UPLOADED"),
+        uploadError = doc.optStr("uploadError")
     )
 
     fun toOrderPhoto(doc: DocumentSnapshot): OrderPhotoEntity = OrderPhotoEntity(
@@ -262,7 +271,13 @@ object FirestoreDocumentMappers {
         caption = doc.optStr("caption"),
         uploadedById = doc.str("uploadedByUid"),
         uploadedByName = doc.str("uploadedByName"),
-        createdAt = doc.tsMillis("createdAt")
+        createdAt = doc.tsMillis("createdAt"),
+        storagePath = doc.optStr("storagePath"),
+        downloadUrl = doc.optStr("downloadUrl"),
+        thumbnailPath = doc.optStr("thumbnailPath"),
+        thumbnailUrl = doc.optStr("thumbnailUrl"),
+        uploadStatus = doc.str("uploadStatus", "UPLOADED"),
+        uploadError = doc.optStr("uploadError")
     )
 
     fun toQcInspection(doc: DocumentSnapshot): QcInspectionEntity = QcInspectionEntity(

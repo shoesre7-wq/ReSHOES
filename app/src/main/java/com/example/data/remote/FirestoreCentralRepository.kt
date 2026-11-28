@@ -14,6 +14,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
@@ -47,9 +49,24 @@ class FirestoreCentralRepository(
     val localDb: ReShoesDatabase,
     val auth: FirebaseAuth = Firebase.auth
 ) {
-    private val syncJobs = mutableListOf<Job>()
+    private enum class SyncGroup {
+        CORE,
+        WORK_PHOTOS,
+        POS_COMMS,
+        FINANCE,
+        AUDIT_ARCHIVE,
+        OWNER_FINANCE
+    }
+
+    private val syncJobs = linkedMapOf<String, Job>()
+    private val groupKeys = mutableMapOf<SyncGroup, MutableList<String>>()
+    private val activeGroups = mutableSetOf<SyncGroup>()
+    private var syncedMember: WorkshopMember? = null
     private var syncedMemberUid: String? = null
     private var syncedRoleKey: String? = null
+    private var activeScope: CoroutineScope? = null
+    private var activeSyncCallback: ((SyncStage, Int, Long?, String?) -> Unit)? = null
+    private var currentRoute: String = "dashboard"
 
     fun newCloudId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(12)}"
@@ -345,26 +362,30 @@ class FirestoreCentralRepository(
     }
 
     // =========================================================================
-    // 2. ROLE-SCOPED REAL-TIME FIRESTORE -> ROOM MIRROR SYNC
+    // 2. ROLE-SCOPED & ROUTE-SCOPED INCREMENTAL REAL-TIME FIRESTORE -> ROOM SYNC
     // =========================================================================
 
     fun startRealtimeSync(
         member: WorkshopMember,
         scope: CoroutineScope,
+        initialRoute: String = currentRoute,
         onSyncUpdate: (SyncStage, Int, Long?, String?) -> Unit
     ) {
         val roleKey = "${member.uid}|${member.role}|${member.linkedTechnicianId.orEmpty()}|${member.active}"
+        currentRoute = initialRoute
         if (syncedMemberUid == member.uid && syncedRoleKey == roleKey && syncJobs.isNotEmpty()) {
+            updateActiveRoute(initialRoute)
             return
         }
         stopRealtimeSync()
+        syncedMember = member
         syncedMemberUid = member.uid
         syncedRoleKey = roleKey
+        activeScope = scope
+        activeSyncCallback = onSyncUpdate
 
-        val activeUid = member.uid
         val role = member.appRole
         val dao = localDb.dao()
-        val posDao = localDb.posOperationsDao()
         val ownerDao = localDb.ownerFinancialDao()
 
         // Clear role-sensitive local caches before syncing so shared devices never leak restricted records
@@ -384,185 +405,399 @@ class FirestoreCentralRepository(
             }
         }
 
-        fun workshopQuery(collection: String): Query =
-            firestore.collection(collection).whereEqualTo("workshopId", WorkshopCloudConstants.WORKSHOP_ID)
-
-        fun attach(
-            collectionPath: String,
-            query: Query,
-            mirror: suspend (QuerySnapshot) -> Unit
-        ) {
-            val job = scope.launch {
-                query.snapshots(MetadataChanges.INCLUDE)
-                    .catch { error ->
-                        if (error is CancellationException) throw error
-                        if (auth.currentUser?.uid == activeUid) {
-                            handleFirestoreError(error, FirestoreOperationType.LIST, collectionPath, auth)
-                            onSyncUpdate(
-                                SyncStage.ERROR,
-                                syncJobs.size,
-                                null,
-                                friendlyFirestoreErrorMessage(error)
-                            )
-                        }
-                    }
-                    .collect { snapshot ->
-                        try {
-                            withContext(Dispatchers.IO) { mirror(snapshot) }
-                            val stage = when {
-                                snapshot.metadata.hasPendingWrites() -> SyncStage.PENDING_WRITES
-                                snapshot.metadata.isFromCache -> SyncStage.OFFLINE_CACHE
-                                else -> SyncStage.SYNCED
-                            }
-                            onSyncUpdate(stage, syncJobs.size, System.currentTimeMillis(), null)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e(SYNC_TAG, "Room mirror failure for $collectionPath: ${e.message}", e)
-                        }
-                    }
-            }
-            syncJobs.add(job)
-        }
-
-        // Shared workshop operational collections (all active roles)
-        attach("system_settings", workshopQuery("system_settings")) { snap ->
-            snap.documents.firstOrNull()?.let { dao.upsertSettings(FirestoreDocumentMappers.toSystemSettings(it)) }
-        }
-        attach("technicians", workshopQuery("technicians")) { snap ->
-            val items = snap.documents.map { FirestoreDocumentMappers.toTechnician(it) }
-            if (items.isNotEmpty()) dao.upsertTechnicians(items)
-        }
-        attach("service_templates", workshopQuery("service_templates")) { snap ->
-            val items = snap.documents.map { FirestoreDocumentMappers.toServiceTemplate(it) }
-            if (items.isNotEmpty()) dao.upsertServiceTemplates(items)
-        }
-        attach("orders", workshopQuery("orders")) { snap ->
-            dao.upsertOrders(snap.documents.map { FirestoreDocumentMappers.toOrder(it) })
-        }
-        attach("shoes", workshopQuery("shoes")) { snap ->
-            dao.upsertShoes(snap.documents.map { FirestoreDocumentMappers.toShoe(it) })
-        }
-        attach("work_assignments", workshopQuery("work_assignments")) { snap ->
-            dao.upsertAssignments(snap.documents.map { FirestoreDocumentMappers.toWorkAssignment(it) })
-        }
-        attach("work_photos", workshopQuery("work_photos")) { snap ->
-            dao.upsertWorkPhotos(snap.documents.map { FirestoreDocumentMappers.toWorkPhoto(it) })
-        }
-        attach("order_photos", workshopQuery("order_photos")) { snap ->
-            posDao.insertOrderPhotos(snap.documents.map { FirestoreDocumentMappers.toOrderPhoto(it) })
-        }
-        attach("qc_inspections", workshopQuery("qc_inspections")) { snap ->
-            dao.upsertQcInspections(snap.documents.map { FirestoreDocumentMappers.toQcInspection(it) })
-        }
-        attach("printer_receipt_settings", workshopQuery("printer_receipt_settings")) { snap ->
-            snap.documents.firstOrNull()?.let {
-                posDao.upsertPrinterReceiptSettings(FirestoreDocumentMappers.toPrinterReceiptSettings(it))
-            }
-        }
-        attach("whatsapp_templates", workshopQuery("whatsapp_templates")) { snap ->
-            val items = snap.documents.map { FirestoreDocumentMappers.toWhatsAppTemplate(it) }
-            if (items.isNotEmpty()) posDao.upsertWhatsAppTemplates(items)
-        }
-        attach("whatsapp_message_logs", workshopQuery("whatsapp_message_logs")) { snap ->
-            posDao.upsertWhatsAppMessageLogs(snap.documents.map { FirestoreDocumentMappers.toWhatsAppMessageLog(it) })
-        }
-        attach("stage_progress_history", workshopQuery("stage_progress_history")) { snap ->
-            posDao.upsertStageProgressHistoryList(snap.documents.map { FirestoreDocumentMappers.toStageProgressHistory(it) })
-        }
-
-        // Earnings & Payroll (1:1 parity with firestore.rules: Manager gets all, Technician gets own technicianId only)
-        val linkedTechId = member.linkedTechnicianId
-        if (role == AppRole.OWNER || role == AppRole.ADMIN) {
-            attach("technician_earnings", workshopQuery("technician_earnings")) { snap ->
-                dao.upsertEarnings(snap.documents.map { FirestoreDocumentMappers.toTechnicianEarning(it) })
-            }
-            attach("payrolls", workshopQuery("payrolls")) { snap ->
-                dao.upsertPayrolls(snap.documents.map { FirestoreDocumentMappers.toPayroll(it) })
-            }
-            attach("payroll_payments", workshopQuery("payroll_payments")) { snap ->
-                dao.upsertPayrollPayments(snap.documents.map { FirestoreDocumentMappers.toPayrollPayment(it) })
-            }
-            attach("financial_adjustments", workshopQuery("financial_adjustments")) { snap ->
-                dao.upsertFinancialAdjustments(snap.documents.map { FirestoreDocumentMappers.toFinancialAdjustment(it) })
-            }
-            attach("archive_batches", workshopQuery("archive_batches")) { snap ->
-                dao.upsertArchiveBatches(snap.documents.map { FirestoreDocumentMappers.toArchiveBatch(it) })
-            }
-            attach("audit_logs", workshopQuery("audit_logs")) { snap ->
-                dao.upsertAuditLogs(snap.documents.map { FirestoreDocumentMappers.toAuditLog(it) })
-            }
-        } else if (role == AppRole.TECHNICIAN && !linkedTechId.isNullOrBlank()) {
-            attach(
-                "technician_earnings",
-                workshopQuery("technician_earnings").whereEqualTo("technicianId", linkedTechId)
-            ) { snap ->
-                localDb.withTransaction {
-                    dao.clearEarningsCache()
-                    dao.upsertEarnings(snap.documents.map { FirestoreDocumentMappers.toTechnicianEarning(it) })
-                }
-            }
-            attach(
-                "payrolls",
-                workshopQuery("payrolls").whereEqualTo("technicianId", linkedTechId)
-            ) { snap ->
-                localDb.withTransaction {
-                    dao.clearPayrollsCache()
-                    dao.upsertPayrolls(snap.documents.map { FirestoreDocumentMappers.toPayroll(it) })
-                }
-            }
-            attach(
-                "payroll_payments",
-                workshopQuery("payroll_payments").whereEqualTo("technicianId", linkedTechId)
-            ) { snap ->
-                localDb.withTransaction {
-                    dao.clearPayrollPaymentsCache()
-                    dao.upsertPayrollPayments(snap.documents.map { FirestoreDocumentMappers.toPayrollPayment(it) })
-                }
-            }
-            attach(
-                "financial_adjustments",
-                workshopQuery("financial_adjustments").whereEqualTo("technicianId", linkedTechId)
-            ) { snap ->
-                localDb.withTransaction {
-                    dao.clearFinancialAdjustmentsCache()
-                    dao.upsertFinancialAdjustments(snap.documents.map { FirestoreDocumentMappers.toFinancialAdjustment(it) })
-                }
-            }
-        }
-
-        // Strictly Owner-Only Financial Intelligence Center
-        if (role == AppRole.OWNER) {
-            attach("owner_operating_expenses", workshopQuery("owner_operating_expenses")) { snap ->
-                localDb.withTransaction {
-                    ownerDao.clearOperatingExpensesCache()
-                    ownerDao.upsertOperatingExpenses(snap.documents.map { FirestoreDocumentMappers.toOwnerOperatingExpense(it) })
-                }
-            }
-            attach("owner_financial_targets", workshopQuery("owner_financial_targets")) { snap ->
-                snap.documents.firstOrNull()?.let {
-                    ownerDao.upsertFinancialTarget(FirestoreDocumentMappers.toOwnerFinancialTarget(it))
-                }
-            }
-            attach("financial_period_snapshots", workshopQuery("financial_period_snapshots")) { snap ->
-                ownerDao.upsertFinancialSnapshots(snap.documents.map { FirestoreDocumentMappers.toFinancialPeriodSnapshot(it) })
-            }
-            attach("owner_other_financial_entries", workshopQuery("owner_other_financial_entries")) { snap ->
-                localDb.withTransaction {
-                    ownerDao.clearOtherFinancialEntriesCache()
-                    ownerDao.upsertOtherFinancialEntries(snap.documents.map { FirestoreDocumentMappers.toOwnerOtherFinancialEntry(it) })
-                }
-            }
-        }
-
+        reconcileListenersForRoute(initialRoute)
         onSyncUpdate(SyncStage.SYNCING, syncJobs.size, null, null)
     }
 
+    /**
+     * Dynamically attaches only the listener groups required by the active screen & role,
+     * detaching idle secondary listeners while keeping CORE real-time sync always live.
+     */
+    fun updateActiveRoute(route: String) {
+        currentRoute = route
+        if (syncedMember == null || activeScope == null) return
+        reconcileListenersForRoute(route)
+    }
+
+    private fun requiredGroupsFor(role: AppRole, route: String): Set<SyncGroup> {
+        val groups = mutableSetOf(SyncGroup.CORE)
+        when (route) {
+            "dashboard" -> {
+                groups.add(SyncGroup.FINANCE)
+                groups.add(SyncGroup.WORK_PHOTOS)
+                if (role == AppRole.OWNER) groups.add(SyncGroup.OWNER_FINANCE)
+                if (role == AppRole.OWNER || role == AppRole.ADMIN) groups.add(SyncGroup.AUDIT_ARCHIVE)
+            }
+            "orders", "waiting_list", "pos_printer_whatsapp" -> {
+                groups.add(SyncGroup.POS_COMMS)
+            }
+            "tasks" -> {
+                groups.add(SyncGroup.WORK_PHOTOS)
+                groups.add(SyncGroup.POS_COMMS)
+            }
+            "qc" -> {
+                groups.add(SyncGroup.WORK_PHOTOS)
+                groups.add(SyncGroup.POS_COMMS)
+                groups.add(SyncGroup.FINANCE)
+            }
+            "finance" -> {
+                groups.add(SyncGroup.FINANCE)
+                groups.add(SyncGroup.WORK_PHOTOS)
+            }
+            "owner_financial_center" -> {
+                groups.add(SyncGroup.FINANCE)
+                if (role == AppRole.OWNER) groups.add(SyncGroup.OWNER_FINANCE)
+            }
+            "archive", "reports" -> {
+                groups.add(SyncGroup.FINANCE)
+                groups.add(SyncGroup.WORK_PHOTOS)
+                if (role == AppRole.OWNER || role == AppRole.ADMIN) groups.add(SyncGroup.AUDIT_ARCHIVE)
+                if (role == AppRole.OWNER) groups.add(SyncGroup.OWNER_FINANCE)
+            }
+            "audit_profile" -> {
+                if (role == AppRole.OWNER || role == AppRole.ADMIN) groups.add(SyncGroup.AUDIT_ARCHIVE)
+            }
+            else -> {
+                groups.add(SyncGroup.WORK_PHOTOS)
+                groups.add(SyncGroup.FINANCE)
+            }
+        }
+        return groups
+    }
+
+    private fun reconcileListenersForRoute(route: String) {
+        val member = syncedMember ?: return
+        val scope = activeScope ?: return
+        val onSyncUpdate = activeSyncCallback ?: return
+        val desired = requiredGroupsFor(member.appRole, route)
+
+        // Detach secondary groups no longer required on this screen
+        val toDetach = activeGroups.filter { it != SyncGroup.CORE && it !in desired }
+        toDetach.forEach { group ->
+            groupKeys.remove(group)?.forEach { key ->
+                syncJobs.remove(key)?.cancel()
+            }
+            activeGroups.remove(group)
+        }
+
+        // Attach newly required groups (deduplicated by listener key)
+        desired.filter { it !in activeGroups }.forEach { group ->
+            attachGroup(group, member, scope, onSyncUpdate)
+            activeGroups.add(group)
+        }
+
+        if (toDetach.isNotEmpty() || desired.isNotEmpty()) {
+            onSyncUpdate(SyncStage.SYNCED, syncJobs.size, System.currentTimeMillis(), null)
+        }
+    }
+
+    private fun workshopQuery(collection: String): Query =
+        firestore.collection(collection).whereEqualTo("workshopId", WorkshopCloudConstants.WORKSHOP_ID)
+
+    private fun <T> attachIncremental(
+        group: SyncGroup,
+        listenerKey: String,
+        collectionPath: String,
+        query: Query,
+        activeUid: String,
+        scope: CoroutineScope,
+        onSyncUpdate: (SyncStage, Int, Long?, String?) -> Unit,
+        mapper: (DocumentSnapshot) -> T,
+        upsertChanged: suspend (List<T>) -> Unit,
+        deleteRemovedIds: suspend (List<String>) -> Unit = {}
+    ) {
+        if (syncJobs.containsKey(listenerKey)) return // Strictly prevent duplicate listeners
+        val job = scope.launch {
+            query.snapshots(MetadataChanges.INCLUDE)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    if (auth.currentUser?.uid == activeUid) {
+                        handleFirestoreError(error, FirestoreOperationType.LIST, collectionPath, auth)
+                        val stage = if (isSessionExpiredError(error)) SyncStage.SESSION_EXPIRED else SyncStage.ERROR
+                        onSyncUpdate(
+                            stage,
+                            syncJobs.size,
+                            null,
+                            friendlyFirestoreErrorMessage(error)
+                        )
+                    }
+                }
+                .collect { snapshot ->
+                    try {
+                        val changes = snapshot.documentChanges
+                        if (changes.isNotEmpty()) {
+                            val upserts = mutableListOf<T>()
+                            val removedIds = mutableListOf<String>()
+                            for (change in changes) {
+                                when (change.type) {
+                                    DocumentChange.Type.ADDED,
+                                    DocumentChange.Type.MODIFIED -> upserts.add(mapper(change.document))
+                                    DocumentChange.Type.REMOVED -> removedIds.add(change.document.id)
+                                }
+                            }
+                            withContext(Dispatchers.IO) {
+                                if (upserts.isNotEmpty()) upsertChanged(upserts)
+                                if (removedIds.isNotEmpty()) deleteRemovedIds(removedIds)
+                            }
+                        }
+                        val stage = when {
+                            snapshot.metadata.hasPendingWrites() -> SyncStage.PENDING_WRITES
+                            snapshot.metadata.isFromCache -> SyncStage.OFFLINE_CACHE
+                            else -> SyncStage.SYNCED
+                        }
+                        onSyncUpdate(stage, syncJobs.size, System.currentTimeMillis(), null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(SYNC_TAG, "Room incremental mirror failure for $collectionPath: ${e.message}", e)
+                    }
+                }
+        }
+        syncJobs[listenerKey] = job
+        groupKeys.getOrPut(group) { mutableListOf() }.add(listenerKey)
+    }
+
+    private fun attachGroup(
+        group: SyncGroup,
+        member: WorkshopMember,
+        scope: CoroutineScope,
+        onSyncUpdate: (SyncStage, Int, Long?, String?) -> Unit
+    ) {
+        val activeUid = member.uid
+        val role = member.appRole
+        val linkedTechId = member.linkedTechnicianId
+        val dao = localDb.dao()
+        val posDao = localDb.posOperationsDao()
+        val ownerDao = localDb.ownerFinancialDao()
+
+        when (group) {
+            SyncGroup.CORE -> {
+                attachIncremental(
+                    group, "core:system_settings", "system_settings", workshopQuery("system_settings"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toSystemSettings(it) },
+                    upsertChanged = { items -> items.lastOrNull()?.let { dao.upsertSettings(it) } }
+                )
+                attachIncremental(
+                    group, "core:technicians", "technicians", workshopQuery("technicians"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toTechnician(it) },
+                    upsertChanged = { dao.upsertTechnicians(it) },
+                    deleteRemovedIds = { dao.deleteTechniciansByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:service_templates", "service_templates", workshopQuery("service_templates"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toServiceTemplate(it) },
+                    upsertChanged = { dao.upsertServiceTemplates(it) },
+                    deleteRemovedIds = { dao.deleteServiceTemplatesByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:orders", "orders", workshopQuery("orders"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toOrder(it) },
+                    upsertChanged = { dao.upsertOrders(it) },
+                    deleteRemovedIds = { dao.deleteOrdersByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:shoes", "shoes", workshopQuery("shoes"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toShoe(it) },
+                    upsertChanged = { dao.upsertShoes(it) },
+                    deleteRemovedIds = { dao.deleteShoesByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:work_assignments", "work_assignments", workshopQuery("work_assignments"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toWorkAssignment(it) },
+                    upsertChanged = { dao.upsertAssignments(it) },
+                    deleteRemovedIds = { dao.deleteAssignmentsByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:order_photos", "order_photos", workshopQuery("order_photos"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toOrderPhoto(it) },
+                    upsertChanged = { posDao.insertOrderPhotos(it) },
+                    deleteRemovedIds = { posDao.deleteOrderPhotosByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:qc_inspections", "qc_inspections", workshopQuery("qc_inspections"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toQcInspection(it) },
+                    upsertChanged = { dao.upsertQcInspections(it) },
+                    deleteRemovedIds = { dao.deleteQcInspectionsByIds(it) }
+                )
+            }
+
+            SyncGroup.WORK_PHOTOS -> {
+                attachIncremental(
+                    group, "photos:work_photos", "work_photos", workshopQuery("work_photos"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toWorkPhoto(it) },
+                    upsertChanged = { dao.upsertWorkPhotos(it) },
+                    deleteRemovedIds = { dao.deleteWorkPhotosByIds(it) }
+                )
+            }
+
+            SyncGroup.POS_COMMS -> {
+                attachIncremental(
+                    group, "pos:printer_receipt_settings", "printer_receipt_settings",
+                    workshopQuery("printer_receipt_settings"), activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toPrinterReceiptSettings(it) },
+                    upsertChanged = { items -> items.lastOrNull()?.let { posDao.upsertPrinterReceiptSettings(it) } }
+                )
+                attachIncremental(
+                    group, "pos:whatsapp_templates", "whatsapp_templates",
+                    workshopQuery("whatsapp_templates"), activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toWhatsAppTemplate(it) },
+                    upsertChanged = { posDao.upsertWhatsAppTemplates(it) },
+                    deleteRemovedIds = { posDao.deleteWhatsAppTemplatesByKeys(it) }
+                )
+                attachIncremental(
+                    group, "pos:whatsapp_message_logs", "whatsapp_message_logs",
+                    workshopQuery("whatsapp_message_logs"), activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toWhatsAppMessageLog(it) },
+                    upsertChanged = { posDao.upsertWhatsAppMessageLogs(it) },
+                    deleteRemovedIds = { posDao.deleteWhatsAppMessageLogsByIds(it) }
+                )
+                attachIncremental(
+                    group, "pos:stage_progress_history", "stage_progress_history",
+                    workshopQuery("stage_progress_history"), activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toStageProgressHistory(it) },
+                    upsertChanged = { posDao.upsertStageProgressHistoryList(it) },
+                    deleteRemovedIds = { posDao.deleteStageProgressHistoryByIds(it) }
+                )
+            }
+
+            SyncGroup.FINANCE -> {
+                if (role == AppRole.OWNER || role == AppRole.ADMIN) {
+                    attachIncremental(
+                        group, "fin:technician_earnings", "technician_earnings",
+                        workshopQuery("technician_earnings"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toTechnicianEarning(it) },
+                        upsertChanged = { dao.upsertEarnings(it) },
+                        deleteRemovedIds = { dao.deleteEarningsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:payrolls", "payrolls",
+                        workshopQuery("payrolls"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toPayroll(it) },
+                        upsertChanged = { dao.upsertPayrolls(it) },
+                        deleteRemovedIds = { dao.deletePayrollsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:payroll_payments", "payroll_payments",
+                        workshopQuery("payroll_payments"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toPayrollPayment(it) },
+                        upsertChanged = { dao.upsertPayrollPayments(it) },
+                        deleteRemovedIds = { dao.deletePayrollPaymentsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:financial_adjustments", "financial_adjustments",
+                        workshopQuery("financial_adjustments"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toFinancialAdjustment(it) },
+                        upsertChanged = { dao.upsertFinancialAdjustments(it) },
+                        deleteRemovedIds = { dao.deleteFinancialAdjustmentsByIds(it) }
+                    )
+                } else if (role == AppRole.TECHNICIAN && !linkedTechId.isNullOrBlank()) {
+                    attachIncremental(
+                        group, "fin:technician_earnings", "technician_earnings",
+                        workshopQuery("technician_earnings").whereEqualTo("technicianId", linkedTechId),
+                        activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toTechnicianEarning(it) },
+                        upsertChanged = { dao.upsertEarnings(it) },
+                        deleteRemovedIds = { dao.deleteEarningsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:payrolls", "payrolls",
+                        workshopQuery("payrolls").whereEqualTo("technicianId", linkedTechId),
+                        activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toPayroll(it) },
+                        upsertChanged = { dao.upsertPayrolls(it) },
+                        deleteRemovedIds = { dao.deletePayrollsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:payroll_payments", "payroll_payments",
+                        workshopQuery("payroll_payments").whereEqualTo("technicianId", linkedTechId),
+                        activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toPayrollPayment(it) },
+                        upsertChanged = { dao.upsertPayrollPayments(it) },
+                        deleteRemovedIds = { dao.deletePayrollPaymentsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "fin:financial_adjustments", "financial_adjustments",
+                        workshopQuery("financial_adjustments").whereEqualTo("technicianId", linkedTechId),
+                        activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toFinancialAdjustment(it) },
+                        upsertChanged = { dao.upsertFinancialAdjustments(it) },
+                        deleteRemovedIds = { dao.deleteFinancialAdjustmentsByIds(it) }
+                    )
+                }
+            }
+
+            SyncGroup.AUDIT_ARCHIVE -> {
+                if (role == AppRole.OWNER || role == AppRole.ADMIN) {
+                    attachIncremental(
+                        group, "audit:archive_batches", "archive_batches",
+                        workshopQuery("archive_batches"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toArchiveBatch(it) },
+                        upsertChanged = { dao.upsertArchiveBatches(it) },
+                        deleteRemovedIds = { dao.deleteArchiveBatchesByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "audit:audit_logs", "audit_logs",
+                        workshopQuery("audit_logs"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toAuditLog(it) },
+                        upsertChanged = { dao.upsertAuditLogs(it) },
+                        deleteRemovedIds = { dao.deleteAuditLogsByIds(it) }
+                    )
+                }
+            }
+
+            SyncGroup.OWNER_FINANCE -> {
+                if (role == AppRole.OWNER) {
+                    attachIncremental(
+                        group, "owner:owner_operating_expenses", "owner_operating_expenses",
+                        workshopQuery("owner_operating_expenses"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toOwnerOperatingExpense(it) },
+                        upsertChanged = { ownerDao.upsertOperatingExpenses(it) },
+                        deleteRemovedIds = { ownerDao.deleteOperatingExpensesByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "owner:owner_financial_targets", "owner_financial_targets",
+                        workshopQuery("owner_financial_targets"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toOwnerFinancialTarget(it) },
+                        upsertChanged = { items -> items.lastOrNull()?.let { ownerDao.upsertFinancialTarget(it) } }
+                    )
+                    attachIncremental(
+                        group, "owner:financial_period_snapshots", "financial_period_snapshots",
+                        workshopQuery("financial_period_snapshots"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toFinancialPeriodSnapshot(it) },
+                        upsertChanged = { ownerDao.upsertFinancialSnapshots(it) },
+                        deleteRemovedIds = { ownerDao.deleteFinancialSnapshotsByIds(it) }
+                    )
+                    attachIncremental(
+                        group, "owner:owner_other_financial_entries", "owner_other_financial_entries",
+                        workshopQuery("owner_other_financial_entries"), activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toOwnerOtherFinancialEntry(it) },
+                        upsertChanged = { ownerDao.upsertOtherFinancialEntries(it) },
+                        deleteRemovedIds = { ownerDao.deleteOtherFinancialEntriesByIds(it) }
+                    )
+                }
+            }
+        }
+    }
+
     fun stopRealtimeSync() {
-        syncJobs.forEach { it.cancel() }
+        syncJobs.values.forEach { it.cancel() }
         syncJobs.clear()
+        groupKeys.clear()
+        activeGroups.clear()
+        syncedMember = null
         syncedMemberUid = null
         syncedRoleKey = null
+        activeScope = null
+        activeSyncCallback = null
     }
 
     // =========================================================================

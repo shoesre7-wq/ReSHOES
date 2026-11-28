@@ -290,8 +290,22 @@ data class WorkPhoto(
     val caption: String? = null,
     val uploadedById: String = "",
     val uploadedByName: String = "",
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    // Additive Firebase Storage & async upload metadata (defaults preserve legacy Base64 records)
+    val storagePath: String? = null,
+    val downloadUrl: String? = null,
+    val thumbnailPath: String? = null,
+    val thumbnailUrl: String? = null,
+    val localFilePath: String? = null,
+    val mimeType: String = "image/jpeg",
+    val fileSizeBytes: Long = 0L,
+    val uploadStatus: String = PhotoUploadStatus.UPLOADED.name,
+    val uploadError: String? = null
+) {
+    val uploadStatusEnum: PhotoUploadStatus get() = PhotoUploadStatus.safeFrom(uploadStatus)
+    val isFailedUpload: Boolean get() = uploadStatusEnum == PhotoUploadStatus.FAILED
+    val isUploading: Boolean get() = uploadStatusEnum == PhotoUploadStatus.PENDING || uploadStatusEnum == PhotoUploadStatus.UPLOADING
+}
 
 data class QcInspection(
     val id: String = "",
