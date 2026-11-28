@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,10 +55,16 @@ import com.example.data.Technician
 import com.example.data.WorkAssignment
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.HorizontalScrollProductionTable
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
 import com.example.ui.components.ReShoesTopBar
+import com.example.ui.components.ResponsiveTableCell
+import com.example.ui.components.ResponsiveTableColumn
+import com.example.ui.components.ResponsiveTableRowData
+import com.example.ui.components.ResponsiveViewModeToggle
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.TableViewMode
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppComponentSize
 import com.example.ui.theme.AppRadius
@@ -88,86 +96,162 @@ fun WaitingListScreen(
     }
     val maxActiveCap = uiState.settings?.maxActiveTasksPerTech ?: 3L
 
-    Column(
+    var userViewModeName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val triggerClaimAction: (WorkAssignment) -> Unit = { item ->
+        val myTech = uiState.currentTechnician
+        if (uiState.isTechnician && myTech != null) {
+            onClaimTask(item, myTech)
+        } else if (activeTechnicians.size == 1) {
+            onClaimTask(item, activeTechnicians.first())
+        } else {
+            claimingAssignment = item
+        }
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        // ReShoes Deep Navy Header + Compact White Filter Strip
-        ReShoesTopBar(
-            title = "Waiting List Produksi",
-            subtitle = "${waitingItems.size} tahapan siap diklaim • Maks $maxActiveCap tugas aktif/teknisi"
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.SurfacePrimary)
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-            ) {
-                item {
-                    DarkFilterChip(
-                        selected = selectedService == "ALL",
-                        label = "Semua",
-                        onClick = { selectedService = "ALL" }
-                    )
-                }
-                items(ServiceCode.entries) { service ->
-                    DarkFilterChip(
-                        selected = selectedService == service.name,
-                        label = service.displayName,
-                        onClick = { selectedService = service.name }
-                    )
-                }
-            }
-            HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
-        }
+        val isCompactWidth = maxWidth < 600.dp
+        val activeViewMode = userViewModeName?.let { saved ->
+            TableViewMode.entries.firstOrNull { it.name == saved }
+        } ?: if (isCompactWidth) TableViewMode.CARD_LIST else TableViewMode.HORIZONTAL_TABLE
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
-        ) {
-            if (waitingItems.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "Waiting List Kosong",
-                        subtitle = "Buat order sepatu baru dari Dashboard atau selesaikan tahap sebelumnya untuk membuka antrean tahap berikutnya.",
-                        icon = Icons.Outlined.HourglassEmpty
+        Column(modifier = Modifier.fillMaxSize()) {
+            // ReShoes Deep Navy Header + View Mode Toggle (Card-List / Horizontal Table)
+            ReShoesTopBar(
+                title = "Waiting List Produksi",
+                subtitle = "${waitingItems.size} tahapan siap diklaim • Maks $maxActiveCap tugas/teknisi",
+                trailing = {
+                    ResponsiveViewModeToggle(
+                        mode = activeViewMode,
+                        onModeChange = { userViewModeName = it.name },
+                        onDarkSurface = true,
+                        testTagPrefix = "waiting_view_mode"
                     )
                 }
-            } else {
-                items(waitingItems, key = { it.id }) { item ->
-                    val parentOrder = ordersById[item.orderId]
-                    val parentShoe = shoesById[item.shoeId]
-                    val orderPhotos = photosByOrderId[item.orderId].orEmpty()
-                    val shoePhotos = orderPhotos.filter { it.shoeId == item.shoeId }
-                    val primaryPhoto = shoePhotos.firstOrNull { it.isPrimary }
-                        ?: shoePhotos.firstOrNull()
-                        ?: orderPhotos.firstOrNull { it.shoeId == null && it.isPrimary }
-                        ?: orderPhotos.firstOrNull { it.shoeId == null }
-                        ?: orderPhotos.firstOrNull()
-                    WaitingAssignmentCard(
-                        assignment = item,
-                        customerName = parentOrder?.customerName ?: parentShoe?.customerName ?: "-",
-                        entryDateMillis = parentOrder?.createdAt ?: item.createdAt,
-                        primaryPhoto = primaryPhoto,
-                        onPhotoClick = { photo ->
-                            previewPhotoPair = photo to "${item.orderNumber} • ${item.shoeCode}"
-                        },
-                        onClaimClick = {
-                            val myTech = uiState.currentTechnician
-                            if (uiState.isTechnician && myTech != null) {
-                                onClaimTask(item, myTech)
-                            } else if (activeTechnicians.size == 1) {
-                                onClaimTask(item, activeTechnicians.first())
-                            } else {
-                                claimingAssignment = item
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.SurfacePrimary)
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+                ) {
+                    item {
+                        DarkFilterChip(
+                            selected = selectedService == "ALL",
+                            label = "Semua",
+                            onClick = { selectedService = "ALL" }
+                        )
+                    }
+                    items(ServiceCode.entries) { service ->
+                        DarkFilterChip(
+                            selected = selectedService == service.name,
+                            label = service.displayName,
+                            onClick = { selectedService = service.name }
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(AppSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+            ) {
+                if (waitingItems.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            title = "Waiting List Kosong",
+                            subtitle = "Buat order sepatu baru dari Dashboard atau selesaikan tahap sebelumnya untuk membuka antrean tahap berikutnya.",
+                            icon = Icons.Outlined.HourglassEmpty
+                        )
+                    }
+                } else if (activeViewMode == TableViewMode.HORIZONTAL_TABLE) {
+                    item {
+                        val waitingColumns = remember {
+                            listOf(
+                                ResponsiveTableColumn("code", "Order & Sepatu", 126.dp),
+                                ResponsiveTableColumn("customer", "Pelanggan", 112.dp),
+                                ResponsiveTableColumn("stage", "Layanan & Tahap", 156.dp),
+                                ResponsiveTableColumn("status", "Status", 96.dp),
+                                ResponsiveTableColumn("est", "Durasi", 68.dp, alignEnd = true),
+                                ResponsiveTableColumn("deadline", "Deadline", 88.dp, alignEnd = true),
+                                ResponsiveTableColumn("wage", "Upah", 92.dp, alignEnd = true)
+                            )
+                        }
+                        val waitingRows = remember(waitingItems, ordersById, shoesById) {
+                            waitingItems.map { item ->
+                                val parentOrder = ordersById[item.orderId]
+                                val parentShoe = shoesById[item.shoeId]
+                                val cust = parentOrder?.customerName ?: parentShoe?.customerName ?: "-"
+                                ResponsiveTableRowData(
+                                    key = item.id,
+                                    item = item,
+                                    cardTitle = "${item.orderNumber} • ${item.shoeCode}",
+                                    cardSubtitle = "$cust • ${item.serviceName}",
+                                    cardStatus = item.status,
+                                    cells = listOf(
+                                        ResponsiveTableCell("${item.orderNumber}\n${item.shoeCode}", AppColors.PrimaryHover, bold = true),
+                                        ResponsiveTableCell(
+                                            buildString {
+                                                append(cust)
+                                                val brand = parentShoe?.brand?.takeIf { it.isNotBlank() }
+                                                if (brand != null) append("\n$brand")
+                                            },
+                                            AppColors.TextPrimary
+                                        ),
+                                        ResponsiveTableCell("${item.serviceName}\nT${item.stageOrder}: ${item.stageName}", AppColors.TextSecondary),
+                                        ResponsiveTableCell(item.status, isStatusBadge = true),
+                                        ResponsiveTableCell("${item.estimatedMinutes} mnt", AppColors.TextSecondary),
+                                        ResponsiveTableCell(Formatters.formatDate(item.deadlineMillis), AppColors.TextPrimary),
+                                        ResponsiveTableCell(Formatters.formatRupiah(item.wageSnapshotRp), AppColors.Success, bold = true)
+                                    )
+                                )
                             }
                         }
-                    )
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                            Text(
+                                text = "Ketuk baris antrean untuk langsung mengklaim tahapan kerja.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextMuted
+                            )
+                            HorizontalScrollProductionTable(
+                                columns = waitingColumns,
+                                rows = waitingRows,
+                                onRowClick = triggerClaimAction,
+                                testTagPrefix = "waiting_list_table"
+                            )
+                        }
+                    }
+                } else {
+                    items(waitingItems, key = { it.id }) { item ->
+                        val parentOrder = ordersById[item.orderId]
+                        val parentShoe = shoesById[item.shoeId]
+                        val orderPhotos = photosByOrderId[item.orderId].orEmpty()
+                        val shoePhotos = orderPhotos.filter { it.shoeId == item.shoeId }
+                        val primaryPhoto = shoePhotos.firstOrNull { it.isPrimary }
+                            ?: shoePhotos.firstOrNull()
+                            ?: orderPhotos.firstOrNull { it.shoeId == null && it.isPrimary }
+                            ?: orderPhotos.firstOrNull { it.shoeId == null }
+                            ?: orderPhotos.firstOrNull()
+                        WaitingAssignmentCard(
+                            assignment = item,
+                            customerName = parentOrder?.customerName ?: parentShoe?.customerName ?: "-",
+                            entryDateMillis = parentOrder?.createdAt ?: item.createdAt,
+                            primaryPhoto = primaryPhoto,
+                            onPhotoClick = { photo ->
+                                previewPhotoPair = photo to "${item.orderNumber} • ${item.shoeCode}"
+                            },
+                            onClaimClick = { triggerClaimAction(item) }
+                        )
+                    }
                 }
             }
         }

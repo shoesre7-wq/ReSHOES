@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,11 +73,17 @@ import com.example.data.WorkPhoto
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.HorizontalScrollProductionTable
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
 import com.example.ui.components.ReShoesTopBar
+import com.example.ui.components.ResponsiveTableCell
+import com.example.ui.components.ResponsiveTableColumn
+import com.example.ui.components.ResponsiveTableRowData
+import com.example.ui.components.ResponsiveViewModeToggle
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.TableViewMode
 import com.example.ui.components.WorkPhotoThumbnail
 import com.example.ui.components.reShoesInputColors
 import com.example.ui.theme.AppColors
@@ -148,60 +156,122 @@ fun TasksScreen(
         uiState.assignments.firstOrNull { it.id == selectedAssignmentId }
     }
 
-    Column(
+    var userViewModeName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        ReShoesTopBar(
-            title = "Tugas & Pengerjaan",
-            subtitle = "Mulai tugas, unggah foto (opsional) & kirim ke QC"
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.SurfacePrimary)
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-            ) {
-                val tabs = listOf(
-                    "ACTIVE" to "Aktif & Rework",
-                    "PENDING_QC" to "Menunggu QC",
-                    "APPROVED" to "Disetujui QC",
-                    "ALL" to "Semua"
-                )
-                items(tabs) { (key, label) ->
-                    DarkFilterChip(
-                        selected = statusFilter == key,
-                        label = label,
-                        onClick = { statusFilter = key }
-                    )
-                }
-            }
-            HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
-        }
+        val isCompactWidth = maxWidth < 600.dp
+        val activeViewMode = userViewModeName?.let { saved ->
+            TableViewMode.entries.firstOrNull { it.name == saved }
+        } ?: if (isCompactWidth) TableViewMode.CARD_LIST else TableViewMode.HORIZONTAL_TABLE
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
-        ) {
-            if (filteredTasks.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "Belum Ada Tugas di Kategori Ini",
-                        subtitle = "Ambil tahapan pekerjaan dari tab Antrean (Waiting List) untuk mulai bekerja.",
-                        icon = Icons.Outlined.Build
+        Column(modifier = Modifier.fillMaxSize()) {
+            ReShoesTopBar(
+                title = "Tugas & Pengerjaan",
+                subtitle = "Mulai tugas, unggah foto (opsional) & kirim ke QC",
+                trailing = {
+                    ResponsiveViewModeToggle(
+                        mode = activeViewMode,
+                        onModeChange = { userViewModeName = it.name },
+                        onDarkSurface = true,
+                        testTagPrefix = "tasks_view_mode"
                     )
                 }
-            } else {
-                items(filteredTasks, key = { it.id }) { task ->
-                    TaskListCard(
-                        task = task,
-                        onClick = { selectedAssignmentId = task.id }
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.SurfacePrimary)
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+                ) {
+                    val tabs = listOf(
+                        "ACTIVE" to "Aktif & Rework",
+                        "PENDING_QC" to "Menunggu QC",
+                        "APPROVED" to "Disetujui QC",
+                        "ALL" to "Semua"
                     )
+                    items(tabs) { (key, label) ->
+                        DarkFilterChip(
+                            selected = statusFilter == key,
+                            label = label,
+                            onClick = { statusFilter = key }
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(AppSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+            ) {
+                if (filteredTasks.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            title = "Belum Ada Tugas di Kategori Ini",
+                            subtitle = "Ambil tahapan pekerjaan dari tab Antrean (Waiting List) untuk mulai bekerja.",
+                            icon = Icons.Outlined.Build
+                        )
+                    }
+                } else if (activeViewMode == TableViewMode.HORIZONTAL_TABLE) {
+                    item {
+                        val taskColumns = remember {
+                            listOf(
+                                ResponsiveTableColumn("code", "Order & Sepatu", 126.dp),
+                                ResponsiveTableColumn("stage", "Layanan & Tahap", 156.dp),
+                                ResponsiveTableColumn("tech", "Teknisi", 110.dp),
+                                ResponsiveTableColumn("status", "Status", 104.dp),
+                                ResponsiveTableColumn("deadline", "Deadline", 88.dp, alignEnd = true),
+                                ResponsiveTableColumn("wage", "Upah", 92.dp, alignEnd = true)
+                            )
+                        }
+                        val taskRows = remember(filteredTasks) {
+                            filteredTasks.map { task ->
+                                ResponsiveTableRowData(
+                                    key = task.id,
+                                    item = task,
+                                    cardTitle = "${task.orderNumber} • ${task.shoeCode}",
+                                    cardSubtitle = "${task.serviceName} • ${task.stageName}",
+                                    cardStatus = task.status,
+                                    cells = listOf(
+                                        ResponsiveTableCell("${task.orderNumber}\n${task.shoeCode}", AppColors.PrimaryHover, bold = true),
+                                        ResponsiveTableCell("${task.serviceName}\nT${task.stageOrder}: ${task.stageName}", AppColors.TextPrimary),
+                                        ResponsiveTableCell(task.technicianName ?: "-", AppColors.TextSecondary),
+                                        ResponsiveTableCell(task.status, isStatusBadge = true),
+                                        ResponsiveTableCell(Formatters.formatDate(task.deadlineMillis), AppColors.TextSecondary),
+                                        ResponsiveTableCell(Formatters.formatRupiah(task.wageSnapshotRp), AppColors.Success, bold = true)
+                                    )
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                            Text(
+                                text = "Ketuk baris tugas untuk membuka detail pengerjaan, foto & kirim QC.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextMuted
+                            )
+                            HorizontalScrollProductionTable(
+                                columns = taskColumns,
+                                rows = taskRows,
+                                onRowClick = { task -> selectedAssignmentId = task.id },
+                                testTagPrefix = "tasks_table"
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredTasks, key = { it.id }) { task ->
+                        TaskListCard(
+                            task = task,
+                            onClick = { selectedAssignmentId = task.id }
+                        )
+                    }
                 }
             }
         }

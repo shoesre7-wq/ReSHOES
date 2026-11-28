@@ -57,6 +57,10 @@ import com.example.domain.FinancialCalculationEngine
 import com.example.domain.OwnerFinancialAnalytics
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
+import com.example.ui.components.ReShoesResponsiveTable
+import com.example.ui.components.ResponsiveTableCell
+import com.example.ui.components.ResponsiveTableColumn
+import com.example.ui.components.ResponsiveTableRowData
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.reShoesInputColors
@@ -578,87 +582,71 @@ internal fun OwnerDailyOperationTab(analytics: OwnerFinancialAnalytics) {
             }
         }
 
-        // Scrollable Daily Table (Section 6.2 columns)
+        // Responsive Daily Operations Table (Card-List View on Mobile / Horizontal Scroll Table + Toggle)
         item {
-            ReShoesCard(contentPadding = PaddingValues(12.dp)) {
-                SectionHeader(
-                    title = "Tabel Operasional Harian",
-                    subtitle = "Geser ke samping untuk melihat detail bahan, upah & kontribusi"
+            val dailyColumns = remember {
+                listOf(
+                    ResponsiveTableColumn("date", "Tanggal", 96.dp),
+                    ResponsiveTableColumn("orders", "Ord", 44.dp, alignEnd = true),
+                    ResponsiveTableColumn("pairs", "Psg", 44.dp, alignEnd = true),
+                    ResponsiveTableColumn("revenue", "Pendapatan", 104.dp, alignEnd = true),
+                    ResponsiveTableColumn("material", "Bahan", 92.dp, alignEnd = true),
+                    ResponsiveTableColumn("wages", "Upah QC", 92.dp, alignEnd = true),
+                    ResponsiveTableColumn("contribution", "Kontribusi", 104.dp, alignEnd = true)
                 )
-                Spacer(Modifier.height(10.dp))
-                Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    // Header (Deep Navy #06243A with Pure White bold text)
-                    Row(
-                        modifier = Modifier
-                            .background(AppColors.DeepNavy, RoundedCornerShape(AppRadius.Sm))
-                            .padding(vertical = 8.dp, horizontal = 8.dp)
-                    ) {
-                        TableCell("Tanggal", 88.dp, AppColors.OnNavyPrimary, bold = true)
-                        TableCell("Ord", 40.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                        TableCell("Psg", 40.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                        TableCell("Pendapatan", 96.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                        TableCell("Bahan", 82.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                        TableCell("Upah QC", 82.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                        TableCell("Kontribusi", 96.dp, AppColors.OnNavyPrimary, bold = true, alignEnd = true)
-                    }
-                    daily.rows.forEachIndexed { idx, row ->
-                        Row(
-                            modifier = Modifier
-                                .background(if (idx % 2 == 1) AppColors.SurfaceSecondary else Color.Transparent)
-                                .padding(vertical = 7.dp, horizontal = 8.dp)
-                        ) {
-                            TableCell("${row.dayNameId}, ${row.dateLabel}", 88.dp, AppColors.TextPrimary)
-                            TableCell("${row.newOrdersCount}", 40.dp, AppColors.TextSecondary, alignEnd = true)
-                            TableCell("${row.newPairsCount}", 40.dp, AppColors.TextSecondary, alignEnd = true)
-                            TableCell(Formatters.formatRupiah(row.recognizedRevenueRp), 96.dp, AppColors.PrimaryHover, alignEnd = true)
-                            TableCell(Formatters.formatRupiah(row.directMaterialCostRp), 82.dp, AppColors.TextSecondary, alignEnd = true)
-                            TableCell(Formatters.formatRupiah(row.approvedWagesRp), 82.dp, AppColors.TextSecondary, alignEnd = true)
-                            TableCell(
-                                Formatters.formatRupiah(row.dailyContributionRp),
-                                96.dp,
-                                if (row.dailyContributionRp >= 0L) AppColors.Success else AppColors.Error,
-                                bold = true,
-                                alignEnd = true
-                            )
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                    }
-                    // Totals Row
-                    Row(
-                        modifier = Modifier
-                            .background(AppColors.PrimaryTint, RoundedCornerShape(AppRadius.Sm))
-                            .padding(vertical = 8.dp, horizontal = 8.dp)
-                    ) {
-                        TableCell("TOTAL", 88.dp, AppColors.PrimaryHover, bold = true)
-                        TableCell("${daily.totalNewOrders}", 40.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell("${daily.totalNewPairs}", 40.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell(Formatters.formatRupiah(daily.totalRecognizedRevenueRp), 96.dp, AppColors.PrimaryHover, bold = true, alignEnd = true)
-                        TableCell(Formatters.formatRupiah(daily.totalDirectMaterialRp), 82.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell(Formatters.formatRupiah(daily.totalApprovedWagesRp), 82.dp, AppColors.TextPrimary, bold = true, alignEnd = true)
-                        TableCell(Formatters.formatRupiah(daily.totalDailyContributionRp), 96.dp, AppColors.Success, bold = true, alignEnd = true)
-                    }
+            }
+            val dailyRows = remember(daily.rows) {
+                daily.rows.map { row ->
+                    val contribColor = if (row.dailyContributionRp >= 0L) AppColors.Success else AppColors.Error
+                    ResponsiveTableRowData(
+                        key = row.dateLabel,
+                        item = row,
+                        cardTitle = "${row.dayNameId}, ${row.dateLabel}",
+                        cardSubtitle = "${row.newOrdersCount} order • ${row.newPairsCount} pasang",
+                        cardHighlightLabel = "Kontribusi",
+                        cardHighlightValue = Formatters.formatRupiah(row.dailyContributionRp),
+                        cardHighlightColor = contribColor,
+                        cells = listOf(
+                            ResponsiveTableCell("${row.dayNameId}, ${row.dateLabel}", AppColors.TextPrimary, bold = true),
+                            ResponsiveTableCell("${row.newOrdersCount}", AppColors.TextSecondary),
+                            ResponsiveTableCell("${row.newPairsCount}", AppColors.TextSecondary),
+                            ResponsiveTableCell(Formatters.formatRupiah(row.recognizedRevenueRp), AppColors.PrimaryHover, bold = true),
+                            ResponsiveTableCell(Formatters.formatRupiah(row.directMaterialCostRp), AppColors.TextSecondary),
+                            ResponsiveTableCell(Formatters.formatRupiah(row.approvedWagesRp), AppColors.TextSecondary),
+                            ResponsiveTableCell(Formatters.formatRupiah(row.dailyContributionRp), contribColor, bold = true)
+                        )
+                    )
                 }
+            }
+            val dailyFooter = remember(daily) {
+                listOf(
+                    ResponsiveTableCell("TOTAL", AppColors.DeepNavy, bold = true),
+                    ResponsiveTableCell("${daily.totalNewOrders}", AppColors.TextPrimary, bold = true),
+                    ResponsiveTableCell("${daily.totalNewPairs}", AppColors.TextPrimary, bold = true),
+                    ResponsiveTableCell(Formatters.formatRupiah(daily.totalRecognizedRevenueRp), AppColors.PrimaryHover, bold = true),
+                    ResponsiveTableCell(Formatters.formatRupiah(daily.totalDirectMaterialRp), AppColors.TextPrimary, bold = true),
+                    ResponsiveTableCell(Formatters.formatRupiah(daily.totalApprovedWagesRp), AppColors.TextPrimary, bold = true),
+                    ResponsiveTableCell(
+                        Formatters.formatRupiah(daily.totalDailyContributionRp),
+                        if (daily.totalDailyContributionRp >= 0L) AppColors.Success else AppColors.Error,
+                        bold = true
+                    )
+                )
+            }
+
+            ReShoesCard(contentPadding = PaddingValues(12.dp)) {
+                ReShoesResponsiveTable(
+                    columns = dailyColumns,
+                    rows = dailyRows,
+                    title = "Tabel Operasional Harian",
+                    subtitle = "Pilih tampilan Kartu (ringkas HP) atau Tabel (geser horizontal)",
+                    footerCells = dailyFooter,
+                    footerTitle = "TOTAL PERIODE (${daily.rows.size} HARI)",
+                    emptyTitle = "Belum Ada Data Harian",
+                    emptySubtitle = "Transaksi harian dan upah QC yang disetujui akan muncul di sini.",
+                    testTagPrefix = "owner_daily_table"
+                )
             }
         }
     }
-}
-
-@Composable
-private fun TableCell(
-    text: String,
-    width: Dp,
-    color: Color,
-    bold: Boolean = false,
-    alignEnd: Boolean = false
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.tabular(),
-        color = color,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-        textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.width(width)
-    )
 }

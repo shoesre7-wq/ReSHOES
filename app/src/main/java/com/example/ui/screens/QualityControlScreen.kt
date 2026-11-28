@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +60,17 @@ import com.example.ui.ReShoesUiState
 import com.example.ui.components.DestructiveButton
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.HorizontalScrollProductionTable
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
 import com.example.ui.components.ReShoesTopBar
+import com.example.ui.components.ResponsiveTableCell
+import com.example.ui.components.ResponsiveTableColumn
+import com.example.ui.components.ResponsiveTableRowData
+import com.example.ui.components.ResponsiveViewModeToggle
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.TableViewMode
 import com.example.ui.components.WorkPhotoThumbnail
 import com.example.ui.components.reShoesInputColors
 import com.example.ui.theme.AppColors
@@ -89,77 +97,180 @@ fun QualityControlScreen(
         uiState.activeAssignments.filter { it.status == AssignmentStatus.PENDING_QC.name }
     }
 
-    Column(
+    var userViewModeName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        ReShoesTopBar(
-            title = "Quality Control (QC)",
-            subtitle = "Persetujuan QC mengakui upah teknisi & membuka tahap berikutnya"
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.SurfacePrimary)
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
-            ) {
-                item {
-                    DarkFilterChip(
-                        selected = activeTab == "QUEUE",
-                        label = "Menunggu QC (${pendingQueue.size})",
-                        onClick = { activeTab = "QUEUE" }
-                    )
-                }
-                item {
-                    DarkFilterChip(
-                        selected = activeTab == "HISTORY",
-                        label = "Riwayat QC (${uiState.qcInspections.size})",
-                        onClick = { activeTab = "HISTORY" }
-                    )
-                }
-            }
-            HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
-        }
+        val isCompactWidth = maxWidth < 600.dp
+        val activeViewMode = userViewModeName?.let { saved ->
+            TableViewMode.entries.firstOrNull { it.name == saved }
+        } ?: if (isCompactWidth) TableViewMode.CARD_LIST else TableViewMode.HORIZONTAL_TABLE
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
-        ) {
-            if (activeTab == "QUEUE") {
-                if (pendingQueue.isEmpty()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ReShoesTopBar(
+                title = "Quality Control (QC)",
+                subtitle = "Persetujuan QC mengakui upah teknisi & membuka tahap berikutnya",
+                trailing = {
+                    ResponsiveViewModeToggle(
+                        mode = activeViewMode,
+                        onModeChange = { userViewModeName = it.name },
+                        onDarkSurface = true,
+                        testTagPrefix = "qc_view_mode"
+                    )
+                }
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.SurfacePrimary)
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+                ) {
                     item {
-                        EmptyStateCard(
-                            title = "Antrean QC Kosong",
-                            subtitle = "Semua tahapan yang dikirim teknisi ke QC akan muncul di sini untuk diperiksa.",
-                            icon = Icons.Outlined.FactCheck
+                        DarkFilterChip(
+                            selected = activeTab == "QUEUE",
+                            label = "Menunggu QC (${pendingQueue.size})",
+                            onClick = { activeTab = "QUEUE" }
                         )
                     }
-                } else {
-                    items(pendingQueue, key = { it.id }) { item ->
-                        QcPendingCard(
-                            assignment = item,
-                            photoCount = uiState.photos.count { it.assignmentId == item.id },
-                            onInspectClick = { inspectingAssignment = item }
+                    item {
+                        DarkFilterChip(
+                            selected = activeTab == "HISTORY",
+                            label = "Riwayat QC (${uiState.qcInspections.size})",
+                            onClick = { activeTab = "HISTORY" }
                         )
                     }
                 }
-            } else {
-                if (uiState.qcInspections.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum Ada Riwayat QC",
-                            subtitle = "Setiap persetujuan atau penolakan QC tersimpan permanen sebagai jejak audit.",
-                            icon = Icons.Outlined.Shield
-                        )
+                HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(AppSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+            ) {
+                if (activeTab == "QUEUE") {
+                    if (pendingQueue.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Antrean QC Kosong",
+                                subtitle = "Semua tahapan yang dikirim teknisi ke QC akan muncul di sini untuk diperiksa.",
+                                icon = Icons.Outlined.FactCheck
+                            )
+                        }
+                    } else if (activeViewMode == TableViewMode.HORIZONTAL_TABLE) {
+                        item {
+                            val qcQueueColumns = remember {
+                                listOf(
+                                    ResponsiveTableColumn("code", "Order & Sepatu", 126.dp),
+                                    ResponsiveTableColumn("stage", "Layanan & Tahap", 152.dp),
+                                    ResponsiveTableColumn("tech", "Teknisi", 110.dp),
+                                    ResponsiveTableColumn("photos", "Foto", 56.dp, alignEnd = true),
+                                    ResponsiveTableColumn("status", "Status", 104.dp),
+                                    ResponsiveTableColumn("wage", "Upah", 92.dp, alignEnd = true)
+                                )
+                            }
+                            val qcQueueRows = remember(pendingQueue, uiState.photos) {
+                                pendingQueue.map { item ->
+                                    val photoCount = uiState.photos.count { it.assignmentId == item.id }
+                                    ResponsiveTableRowData(
+                                        key = item.id,
+                                        item = item,
+                                        cardTitle = "${item.orderNumber} • ${item.shoeCode}",
+                                        cardSubtitle = "${item.serviceName} • ${item.stageName}",
+                                        cardStatus = item.status,
+                                        cells = listOf(
+                                            ResponsiveTableCell("${item.orderNumber}\n${item.shoeCode}", AppColors.PrimaryHover, bold = true),
+                                            ResponsiveTableCell("${item.serviceName}\nT${item.stageOrder}: ${item.stageName}", AppColors.TextPrimary),
+                                            ResponsiveTableCell(item.technicianName ?: "-", AppColors.TextSecondary),
+                                            ResponsiveTableCell("$photoCount", AppColors.TextSecondary),
+                                            ResponsiveTableCell(item.status, isStatusBadge = true),
+                                            ResponsiveTableCell(Formatters.formatRupiah(item.wageSnapshotRp), AppColors.Success, bold = true)
+                                        )
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                                Text(
+                                    text = "Ketuk baris untuk membuka form inspeksi QC (Lulus / Rework).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppColors.TextMuted
+                                )
+                                HorizontalScrollProductionTable(
+                                    columns = qcQueueColumns,
+                                    rows = qcQueueRows,
+                                    onRowClick = { inspectingAssignment = it },
+                                    testTagPrefix = "qc_queue_table"
+                                )
+                            }
+                        }
+                    } else {
+                        items(pendingQueue, key = { it.id }) { item ->
+                            QcPendingCard(
+                                assignment = item,
+                                photoCount = uiState.photos.count { it.assignmentId == item.id },
+                                onInspectClick = { inspectingAssignment = item }
+                            )
+                        }
                     }
                 } else {
-                    items(uiState.qcInspections, key = { it.id }) { qc ->
-                        QcHistoryCard(qc = qc)
+                    if (uiState.qcInspections.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum Ada Riwayat QC",
+                                subtitle = "Setiap persetujuan atau penolakan QC tersimpan permanen sebagai jejak audit.",
+                                icon = Icons.Outlined.Shield
+                            )
+                        }
+                    } else if (activeViewMode == TableViewMode.HORIZONTAL_TABLE) {
+                        item {
+                            val qcHistoryColumns = remember {
+                                listOf(
+                                    ResponsiveTableColumn("time", "Waktu", 104.dp),
+                                    ResponsiveTableColumn("shoe", "Kode Sepatu", 104.dp),
+                                    ResponsiveTableColumn("stage", "Tahap", 128.dp),
+                                    ResponsiveTableColumn("result", "Hasil", 96.dp),
+                                    ResponsiveTableColumn("inspector", "Inspektor", 112.dp),
+                                    ResponsiveTableColumn("notes", "Catatan / Alasan", 156.dp)
+                                )
+                            }
+                            val qcHistoryRows = remember(uiState.qcInspections) {
+                                uiState.qcInspections.map { qc ->
+                                    ResponsiveTableRowData(
+                                        key = qc.id,
+                                        item = qc,
+                                        cardTitle = qc.shoeCode,
+                                        cardSubtitle = qc.stageName,
+                                        cardStatus = qc.result,
+                                        cells = listOf(
+                                            ResponsiveTableCell(Formatters.formatDateTime(qc.createdAt), AppColors.TextSecondary),
+                                            ResponsiveTableCell(qc.shoeCode, AppColors.PrimaryHover, bold = true),
+                                            ResponsiveTableCell(qc.stageName, AppColors.TextPrimary),
+                                            ResponsiveTableCell(qc.result, isStatusBadge = true),
+                                            ResponsiveTableCell(qc.inspectorName, AppColors.TextSecondary),
+                                            ResponsiveTableCell(
+                                                qc.rejectionReason?.takeIf { it.isNotBlank() } ?: qc.notes?.takeIf { it.isNotBlank() } ?: "-",
+                                                if (qc.result == "REJECTED") AppColors.Error else AppColors.TextSecondary
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                            HorizontalScrollProductionTable(
+                                columns = qcHistoryColumns,
+                                rows = qcHistoryRows,
+                                testTagPrefix = "qc_history_table"
+                            )
+                        }
+                    } else {
+                        items(uiState.qcInspections, key = { it.id }) { qc ->
+                            QcHistoryCard(qc = qc)
+                        }
                     }
                 }
             }
