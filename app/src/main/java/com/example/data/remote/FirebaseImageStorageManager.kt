@@ -28,7 +28,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.util.UUID
@@ -107,6 +109,7 @@ class FirebaseImageStorageManager(
 ) {
     private val storage: FirebaseStorage by lazy { FirebaseStorage.getInstance() }
     private val mutex = Mutex()
+    private val uploadSemaphore = Semaphore(permits = MAX_CONCURRENT_UPLOADS)
     private val activeIds = mutableSetOf<String>()
 
     private val providerRef = AtomicReference(ImageStorageProvider.GOOGLE_DRIVE)
@@ -140,14 +143,36 @@ class FirebaseImageStorageManager(
     fun enqueueOrderPhotos(tasks: List<OrderPhotoUploadTask>) {
         tasks.forEach { task ->
             scope.launch(Dispatchers.IO) {
-                uploadOrderPhotoInternal(task)
+                uploadSemaphore.withPermit {
+                    val startNs = System.nanoTime()
+                    uploadOrderPhotoInternal(task)
+                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                    val failed = task.photoId in _queueState.value.failedOrderPhotoIds
+                    ConnectivityLatencyTracker.record(
+                        operation = ConnectivityOperation.PHOTO_UPLOAD,
+                        elapsedMs = elapsedMs,
+                        success = !failed,
+                        detail = "order_photo:${task.photoId}"
+                    )
+                }
             }
         }
     }
 
     fun enqueueWorkPhoto(task: WorkPhotoUploadTask) {
         scope.launch(Dispatchers.IO) {
-            uploadWorkPhotoInternal(task)
+            uploadSemaphore.withPermit {
+                val startNs = System.nanoTime()
+                uploadWorkPhotoInternal(task)
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                val failed = task.photoId in _queueState.value.failedWorkPhotoIds
+                ConnectivityLatencyTracker.record(
+                    operation = ConnectivityOperation.PHOTO_UPLOAD,
+                    elapsedMs = elapsedMs,
+                    success = !failed,
+                    detail = "work_photo:${task.photoId}"
+                )
+            }
         }
     }
 
@@ -979,10 +1004,15 @@ class FirebaseImageStorageManager(
     }
 
     suspend fun testDriveConnection(webAppUrl: String): DrivePingResult {
+        val startNs = System.nanoTime()
         val token = runCatching { requireFreshFirebaseIdToken(forceRefresh = true) }.getOrElse {
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            ConnectivityLatencyTracker.record(ConnectivityOperation.DRIVE_PING, elapsedMs, false, "token_error")
             return DrivePingResult(ok = false, message = it.localizedMessage ?: "Sesi Google tidak aktif.")
         }
         val result = driveTransport.ping(webAppUrl, token)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        ConnectivityLatencyTracker.record(ConnectivityOperation.DRIVE_PING, elapsedMs, result.ok, "ping")
         if (!result.ok && result.message.contains("Sesi Firebase", ignoreCase = true)) {
             return result.copy(
                 message = "Token Google aktif, namun ditolak Apps Script. Salin Code.gs terbaru ke Apps Script Owner lalu Deploy > Manage deployments > New version."
@@ -1018,6 +1048,7 @@ class FirebaseImageStorageManager(
 
     companion object {
         private const val TAG = "ReShoesImageUpload"
+        const val MAX_CONCURRENT_UPLOADS = 2
         val DEFAULT_BACKOFF_DELAYS_MS: List<Long> = listOf(1_500L, 4_000L, 8_000L)
 
         fun isAlreadyUploadedOrderPhoto(photo: OrderPhoto): Boolean =

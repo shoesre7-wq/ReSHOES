@@ -47,7 +47,8 @@ private const val SYNC_TAG = "ReShoesCloudSync"
 class FirestoreCentralRepository(
     val firestore: FirebaseFirestore,
     val localDb: ReShoesDatabase,
-    val auth: FirebaseAuth = Firebase.auth
+    val auth: FirebaseAuth = Firebase.auth,
+    private val manageOrdersListener: Boolean = true
 ) {
     private enum class SyncGroup {
         CORE,
@@ -425,10 +426,11 @@ class FirestoreCentralRepository(
             "dashboard" -> {
                 groups.add(SyncGroup.FINANCE)
                 groups.add(SyncGroup.WORK_PHOTOS)
+                groups.add(SyncGroup.POS_COMMS)
                 if (role == AppRole.OWNER) groups.add(SyncGroup.OWNER_FINANCE)
                 if (role == AppRole.OWNER || role == AppRole.ADMIN) groups.add(SyncGroup.AUDIT_ARCHIVE)
             }
-            "orders", "waiting_list", "pos_printer_whatsapp" -> {
+            "orders", "waiting", "waiting_list", "pos_printer_whatsapp" -> {
                 groups.add(SyncGroup.POS_COMMS)
             }
             "tasks" -> {
@@ -459,6 +461,7 @@ class FirestoreCentralRepository(
             }
             else -> {
                 groups.add(SyncGroup.WORK_PHOTOS)
+                groups.add(SyncGroup.POS_COMMS)
                 groups.add(SyncGroup.FINANCE)
             }
         }
@@ -471,24 +474,16 @@ class FirestoreCentralRepository(
         val onSyncUpdate = activeSyncCallback ?: return
         val desired = requiredGroupsFor(member.appRole, route)
 
-        // Detach secondary groups no longer required on this screen
-        val toDetach = activeGroups.filter { it != SyncGroup.CORE && it !in desired }
-        toDetach.forEach { group ->
-            groupKeys.remove(group)?.forEach { key ->
-                syncJobs.remove(key)?.cancel()
-            }
-            activeGroups.remove(group)
-        }
-
-        // Attach newly required groups (deduplicated by listener key)
-        desired.filter { it !in activeGroups }.forEach { group ->
+        // Keep already-attached role-permitted listener groups warm during the active session
+        // to eliminate redundant full-collection Firestore re-reads and tab-switch latency spikes.
+        // All listeners are cleanly torn down on role change, deactivation, or sign-out via stopRealtimeSync().
+        val newlyAttached = desired.filter { it !in activeGroups }
+        newlyAttached.forEach { group ->
             attachGroup(group, member, scope, onSyncUpdate)
             activeGroups.add(group)
         }
-
-        if (toDetach.isNotEmpty() || desired.isNotEmpty()) {
-            onSyncUpdate(SyncStage.SYNCED, syncJobs.size, System.currentTimeMillis(), null)
-        }
+        // Note: Do NOT emit SyncStage.SYNCED prematurely here; attachIncremental() emits accurate
+        // SYNCED / OFFLINE_CACHE / PENDING_WRITES status once real Firestore snapshots arrive.
     }
 
     private fun workshopQuery(collection: String): Query =
@@ -592,13 +587,15 @@ class FirestoreCentralRepository(
                     upsertChanged = { dao.upsertServiceTemplates(it) },
                     deleteRemovedIds = { dao.deleteServiceTemplatesByIds(it) }
                 )
-                attachIncremental(
-                    group, "core:orders", "orders", workshopQuery("orders"),
-                    activeUid, scope, onSyncUpdate,
-                    mapper = { FirestoreDocumentMappers.toOrder(it) },
-                    upsertChanged = { dao.upsertOrders(it) },
-                    deleteRemovedIds = { dao.deleteOrdersByIds(it) }
-                )
+                if (manageOrdersListener) {
+                    attachIncremental(
+                        group, "core:orders", "orders", workshopQuery("orders"),
+                        activeUid, scope, onSyncUpdate,
+                        mapper = { FirestoreDocumentMappers.toOrder(it) },
+                        upsertChanged = { dao.upsertOrders(it) },
+                        deleteRemovedIds = { dao.deleteOrdersByIds(it) }
+                    )
+                }
                 attachIncremental(
                     group, "core:shoes", "shoes", workshopQuery("shoes"),
                     activeUid, scope, onSyncUpdate,

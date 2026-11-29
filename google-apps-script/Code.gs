@@ -134,8 +134,15 @@ function doPost(e) {
  * Ping endpoint: ensures RESHOES_DATABASE_OWNER root & top-level folders exist and returns metadata.
  */
 function handlePing_(member) {
+  var startedAt = Date.now();
   var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  if (!lock.tryLock(12000)) {
+    return jsonResponse({
+      ok: false,
+      code: 'LOCK_BUSY',
+      error: 'Server Drive sedang sibuk memproses unggahan lain. Coba lagi sebentar.'
+    });
+  }
   try {
     var tree = ensureRootStructure_();
     return jsonResponse({
@@ -145,7 +152,8 @@ function handlePing_(member) {
       uid: member.uid,
       email: member.email,
       rootFolderId: tree.root.getId(),
-      rootFolderName: ROOT_FOLDER_NAME
+      rootFolderName: ROOT_FOLDER_NAME,
+      serverElapsedMs: Date.now() - startedAt
     });
   } finally {
     lock.releaseLock();
@@ -244,21 +252,29 @@ function handleUpload_(body, member) {
     }
   }
 
+  var startedAt = Date.now();
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  if (!lock.tryLock(12000)) {
+    return jsonResponse({
+      ok: false,
+      code: 'LOCK_BUSY',
+      error: 'Antrean unggahan Google Drive sedang padat. Aplikasi akan mencoba ulang otomatis.'
+    });
+  }
+  var uploadPayload = null;
+  var backupFolderRef = null;
+  var auditEntry = null;
   try {
     var tree = ensureRootStructure_();
     var sectionFolder = tree.sections[rootSection];
+    backupFolderRef = tree.sections['04_BACKUP'];
     var txFolder = getOrCreateChildFolder_(sectionFolder, transactionId);
 
-    // Ensure standard transaction subfolders exist inside 01_TRANSAKSI / 02_DOKUMENTASI_OPERASIONAL
+    // Resolve target category folder directly (cached via CacheService) instead of scanning all 4 subfolders every upload
     var targetFolder;
     if (rootSection === '03_BUKTI_TRANSAKSI') {
       targetFolder = txFolder;
     } else {
-      for (var i = 0; i < TRANSACTION_SUBFOLDERS.length; i++) {
-        getOrCreateChildFolder_(txFolder, TRANSACTION_SUBFOLDERS[i]);
-      }
       targetFolder = getOrCreateChildFolder_(txFolder, categoryFolder);
     }
 
@@ -300,7 +316,7 @@ function handleUpload_(body, member) {
     var logicalPath = ROOT_FOLDER_NAME + '/' + rootSection + '/' + transactionId + '/' +
       (rootSection === '03_BUKTI_TRANSAKSI' ? '' : (categoryFolder + '/')) + safeFileName;
 
-    appendUploadAuditLog_(tree.sections['04_BACKUP'], {
+    auditEntry = {
       timestamp: new Date().toISOString(),
       uid: member.uid,
       email: member.email,
@@ -311,9 +327,9 @@ function handleUpload_(body, member) {
       category: categoryFolder,
       fileId: fullFile.getId(),
       sizeBytes: fullBytes.length
-    });
+    };
 
-    return jsonResponse({
+    uploadPayload = {
       ok: true,
       provider: 'GOOGLE_DRIVE',
       deduplicated: deduplicated,
@@ -326,10 +342,17 @@ function handleUpload_(body, member) {
       storagePath: logicalPath,
       mimeType: detectedMime,
       fileSizeBytes: fullBytes.length
-    });
+    };
   } finally {
     lock.releaseLock();
   }
+
+  // Write non-blocking CSV audit log OUTSIDE the main Drive upload lock so concurrent uploads are not delayed
+  if (backupFolderRef && auditEntry) {
+    appendUploadAuditLog_(backupFolderRef, auditEntry);
+  }
+  uploadPayload.serverElapsedMs = Date.now() - startedAt;
+  return jsonResponse(uploadPayload);
 }
 
 /**
@@ -454,6 +477,20 @@ function verifyFirebaseAndMembership_(idToken) {
     };
   }
 
+  // Short-TTL (60s) server cache keyed by SHA-256 of verified idToken to cut latency on multi-photo batches
+  // Only valid, active members are cached; invalid/expired tokens are never cached.
+  var scriptCache = CacheService.getScriptCache();
+  var tokenCacheKey = 'mbr_' + shortSha256_(idToken);
+  try {
+    var cachedMemberJson = scriptCache.get(tokenCacheKey);
+    if (cachedMemberJson) {
+      var cachedMember = JSON.parse(cachedMemberJson);
+      if (cachedMember && cachedMember.ok === true && cachedMember.uid === uid) {
+        return cachedMember;
+      }
+    }
+  } catch (cacheErr) {}
+
   var docUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(projectId) +
     '/databases/' + encodeURIComponent(databaseId) +
     '/documents/workshop_members/' + encodeURIComponent(uid);
@@ -480,12 +517,14 @@ function verifyFirebaseAndMembership_(idToken) {
     var active = f.active && f.active.booleanValue === true;
     var role = f.role && f.role.stringValue ? f.role.stringValue : 'NONE';
     if (docWorkshop === workshopId && active && (role === 'OWNER' || role === 'ADMIN' || role === 'TECHNICIAN')) {
-      return {
+      var verified = {
         ok: true,
         uid: uid,
         email: email,
         role: role
       };
+      try { scriptCache.put(tokenCacheKey, JSON.stringify(verified), 60); } catch (e) {}
+      return verified;
     }
     return {
       ok: false,
@@ -573,13 +612,38 @@ function findRootFolderReadOnly_() {
 }
 
 function getOrCreateChildFolder_(parentFolder, folderName) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'fld_' + shortSha256_(parentFolder.getId() + '/' + folderName);
+  try {
+    var cachedId = cache.get(cacheKey);
+    if (cachedId) {
+      var existingCached = DriveApp.getFolderById(cachedId);
+      if (existingCached && !existingCached.isTrashed()) {
+        return existingCached;
+      }
+    }
+  } catch (e) {}
+
   var iter = parentFolder.getFoldersByName(folderName);
+  var folder;
   if (iter.hasNext()) {
-    return iter.next();
+    folder = iter.next();
+  } else {
+    folder = parentFolder.createFolder(folderName);
+    enforcePrivateSharing_(folder);
   }
-  var created = parentFolder.createFolder(folderName);
-  enforcePrivateSharing_(created);
-  return created;
+  try { cache.put(cacheKey, folder.getId(), 21600); } catch (e) {}
+  return folder;
+}
+
+function shortSha256_(text) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(text || ''), Utilities.Charset.UTF_8);
+  var hex = '';
+  for (var i = 0; i < 12 && i < digest.length; i++) {
+    var b = (digest[i] + 256) % 256;
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
 }
 
 function findExistingFile_(folder, fileName, dedupTag) {

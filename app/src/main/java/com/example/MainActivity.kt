@@ -96,6 +96,7 @@ import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.FirestoreCentralRepository
 import com.example.data.remote.ImageUploadQueueState
+import com.example.data.remote.OrderStatusSyncRepository
 import com.example.data.remote.SyncStage
 import com.example.data.remote.attemptAutoGoogleSignIn
 import com.example.data.remote.authStateFlow
@@ -133,6 +134,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.firestoreSettings
+import com.google.firebase.firestore.persistentCacheSettings
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -249,18 +252,36 @@ private fun AuthenticatedReShoesWorkspace(
         factory = viewModelFactory {
             initializer {
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(databaseId)
+                val firestore = FirebaseFirestore.getInstance(databaseId).apply {
+                    // Explicit 100 MB persistent local disk cache to handle mobile network latency & offline resilience
+                    runCatching {
+                        firestoreSettings = firestoreSettings {
+                            setLocalCacheSettings(
+                                persistentCacheSettings {
+                                    setSizeBytes(100L * 1024L * 1024L)
+                                }
+                            )
+                        }
+                    }
+                }
                 val db = ReShoesDatabase.getInstance(app)
                 val repository = ReShoesRepository(db = db)
-                val cloudRepo = FirestoreCentralRepository(
+                val orderStatusSyncRepo = OrderStatusSyncRepository(
                     firestore = firestore,
                     localDb = db,
                     auth = Firebase.auth
+                )
+                val cloudRepo = FirestoreCentralRepository(
+                    firestore = firestore,
+                    localDb = db,
+                    auth = Firebase.auth,
+                    manageOrdersListener = false
                 )
                 ReShoesViewModel(
                     appContext = app,
                     repository = repository,
                     cloudRepo = cloudRepo,
+                    orderStatusSyncRepo = orderStatusSyncRepo,
                     isOnlineFlow = ConnectivityMonitor.observeIsOnline(app),
                     currentUser = currentUser
                 )
@@ -826,7 +847,10 @@ private fun AuthenticatedReShoesWorkspace(
         if (showCreateOrderDialog && uiState.isManager) {
             CreateOrderDialog(
                 serviceTemplates = uiState.serviceTemplates,
-                onDismiss = { showCreateOrderDialog = false },
+                isSubmitting = "create_order" in uiState.inFlightMutations,
+                onDismiss = {
+                    if ("create_order" !in uiState.inFlightMutations) showCreateOrderDialog = false
+                },
                 onCreateOrder = { customerName, customerPhone, notes, deadlineMillis, shoeInputs, billing, appContext, initialPhotos ->
                     viewModel.createOrder(
                         customerName = customerName,

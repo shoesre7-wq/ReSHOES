@@ -1085,7 +1085,7 @@ class FirestoreOperationalWrites(
         }
     }
 
-    // --- 10. Quality Control Inspection (Owner / Admin + Anti-Self-Approval) ---
+    // --- 10. Quality Control Inspection (Owner / Admin + Anti-Self-Approval + Transactional Double-Approval Guard) ---
     suspend fun processQcInspection(
         actor: PinAccount,
         assignment: WorkAssignment,
@@ -1099,199 +1099,236 @@ class FirestoreOperationalWrites(
         currentShoe: Shoe?,
         siblingShoesInOrder: List<Shoe>
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val uid = central.requireUid()
-            require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
-                "Hanya Owner atau Admin yang berwenang melakukan inspeksi QC."
-            }
-            val techId = assignment.technicianId
-                ?: throw IllegalStateException("Tugas ini tidak memiliki teknisi yang ditugaskan.")
-            if (inspectorId == techId || actor.linkedTechnicianId == techId) {
-                throw SecurityException("Anti Self-Approval: Pemeriksa QC tidak boleh menyetujui pekerjaan sendiri.")
-            }
-            if (!approved && rejectionReason.isBlank()) {
-                throw IllegalArgumentException("Alasan penolakan QC wajib diisi untuk status Rework.")
-            }
+        ConnectivityLatencyTracker.measureResult(
+            operation = ConnectivityOperation.QC_INSPECTION,
+            detail = "${assignment.shoeCode}:${if (approved) "APPROVED" else "REWORK"}"
+        ) {
+            try {
+                val uid = central.requireUid()
+                require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
+                    "Hanya Owner atau Admin yang berwenang melakukan inspeksi QC."
+                }
+                val techId = assignment.technicianId
+                    ?: throw IllegalStateException("Tugas ini tidak memiliki teknisi yang ditugaskan.")
+                if (inspectorId == techId || actor.linkedTechnicianId == techId) {
+                    throw SecurityException("Anti Self-Approval: Pemeriksa QC tidak boleh menyetujui pekerjaan sendiri.")
+                }
+                if (!approved && rejectionReason.isBlank()) {
+                    throw IllegalArgumentException("Alasan penolakan QC wajib diisi untuk status Rework.")
+                }
 
-            val now = System.currentTimeMillis()
-            val qcId = central.newCloudId("qc")
-            val batch = db.batch()
+                val now = System.currentTimeMillis()
+                val qcId = central.newCloudId("qc")
+                val asgRef = db.collection("work_assignments").document(assignment.id)
+                val shoeRef = db.collection("shoes").document(assignment.shoeId)
+                val nextStage = if (approved) {
+                    siblingAssignmentsForShoe
+                        .sortedBy { it.stageOrder }
+                        .firstOrNull { it.stageOrder > assignment.stageOrder && it.status == AssignmentStatus.LOCKED.name }
+                } else null
+                val nextStageRef = nextStage?.let { db.collection("work_assignments").document(it.id) }
+                val orderRef = db.collection("orders").document(assignment.orderId)
 
-            batch.set(
-                db.collection("qc_inspections").document(qcId),
-                compactMap(
-                    "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                    "assignmentId" to assignment.id,
-                    "shoeId" to assignment.shoeId,
-                    "shoeCode" to assignment.shoeCode,
-                    "serviceName" to assignment.serviceName,
-                    "stageName" to assignment.stageName,
-                    "technicianId" to techId,
-                    "technicianName" to (assignment.technicianName ?: "Teknisi").take(80),
-                    "inspectorId" to inspectorId.take(128),
-                    "inspectorUid" to uid,
-                    "inspectorName" to inspectorName.take(80),
-                    "result" to if (approved) "APPROVED" else "REJECTED",
-                    "notes" to notes.trim().take(500).ifBlank { null },
-                    "rejectionReason" to if (approved) null else rejectionReason.trim().take(400),
-                    "evidencePhotoId" to evidencePhotoId,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            batch.set(
-                db.collection("stage_progress_history").document(central.newCloudId("sthist")),
-                compactMap(
-                    "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                    "orderId" to assignment.orderId,
-                    "orderNumber" to assignment.orderNumber,
-                    "shoeId" to assignment.shoeId,
-                    "shoeCode" to assignment.shoeCode,
-                    "assignmentId" to assignment.id,
-                    "stageCode" to assignment.stageCode,
-                    "stageName" to assignment.stageName,
-                    "previousStatus" to assignment.status,
-                    "newStatus" to if (approved) AssignmentStatus.APPROVED.name else AssignmentStatus.REWORK.name,
-                    "actorUid" to uid,
-                    "actorName" to inspectorName.take(80),
-                    "notes" to if (approved) notes.trim().take(500).ifBlank { "QC Disetujui" } else "Rework: ${rejectionReason.trim().take(400)}",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            if (approved) {
-                batch.update(
-                    db.collection("work_assignments").document(assignment.id),
-                    mapOf(
-                        "status" to AssignmentStatus.APPROVED.name,
-                        "qcRejectionReason" to null,
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-
-                val earningId = central.newCloudId("earn")
-                batch.set(
-                    db.collection("technician_earnings").document(earningId),
-                    compactMap(
-                        "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                        "technicianId" to techId,
-                        "technicianName" to (assignment.technicianName ?: "Teknisi").take(80),
-                        "assignmentId" to assignment.id,
-                        "shoeId" to assignment.shoeId,
-                        "shoeCode" to assignment.shoeCode,
-                        "serviceName" to assignment.serviceName,
-                        "stageName" to assignment.stageName,
-                        "amountRp" to assignment.wageSnapshotRp.coerceAtLeast(0L),
-                        "periodMonth" to Formatters.currentPeriodMonth(),
-                        "paidStatus" to PaidStatus.UNPAID.name,
-                        "earnedAtMillis" to now,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                )
-
-                val nextStage = siblingAssignmentsForShoe
-                    .sortedBy { it.stageOrder }
-                    .firstOrNull { it.stageOrder > assignment.stageOrder && it.status == AssignmentStatus.LOCKED.name }
-
-                if (nextStage != null) {
-                    batch.update(
-                        db.collection("work_assignments").document(nextStage.id),
-                        mapOf(
-                            "status" to AssignmentStatus.WAITING.name,
-                            "updatedByUid" to uid,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    batch.update(
-                        db.collection("shoes").document(assignment.shoeId),
-                        mapOf(
-                            "status" to ShoeStatus.WAITING.name,
-                            "currentStageIndex" to (assignment.stageOrder + 1L),
-                            "updatedByUid" to uid,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                } else {
-                    val totalStages = currentShoe?.totalStages ?: (assignment.stageOrder + 1L)
-                    batch.update(
-                        db.collection("shoes").document(assignment.shoeId),
-                        mapOf(
-                            "status" to ShoeStatus.COMPLETED.name,
-                            "currentStageIndex" to totalStages,
-                            "recognizedRevenueAtMillis" to (currentShoe?.recognizedRevenueAtMillis ?: now),
-                            "updatedByUid" to uid,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    val allShoesDone = siblingShoesInOrder.all {
-                        it.id == assignment.shoeId || it.status == ShoeStatus.COMPLETED.name
+                db.runTransaction { tx ->
+                    // All transaction reads MUST happen before any writes
+                    val asgSnap = tx.get(asgRef)
+                    val shoeSnap = tx.get(shoeRef)
+                    val nextStageSnap = nextStageRef?.let { tx.get(it) }
+                    if (!asgSnap.exists()) {
+                        throw IllegalStateException("Tugas tidak ditemukan di database pusat.")
                     }
-                    if (allShoesDone) {
-                        batch.update(
-                            db.collection("orders").document(assignment.orderId),
+                    val serverStatus = asgSnap.getString("status").orEmpty()
+                    if (serverStatus != AssignmentStatus.PENDING_QC.name) {
+                        throw IllegalStateException(
+                            "Konflik QC: tugas ini sudah diproses pengguna lain (status server: $serverStatus)."
+                        )
+                    }
+                    val serverWageSnapshot = asgSnap.getLong("wageSnapshotRp") ?: assignment.wageSnapshotRp
+                    val serverReworkCount = asgSnap.getLong("reworkCount") ?: assignment.reworkCount
+
+                    tx.set(
+                        db.collection("qc_inspections").document(qcId),
+                        compactMap(
+                            "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                            "assignmentId" to assignment.id,
+                            "shoeId" to assignment.shoeId,
+                            "shoeCode" to assignment.shoeCode,
+                            "serviceName" to assignment.serviceName,
+                            "stageName" to assignment.stageName,
+                            "technicianId" to techId,
+                            "technicianName" to (assignment.technicianName ?: "Teknisi").take(80),
+                            "inspectorId" to inspectorId.take(128),
+                            "inspectorUid" to uid,
+                            "inspectorName" to inspectorName.take(80),
+                            "result" to if (approved) "APPROVED" else "REJECTED",
+                            "notes" to notes.trim().take(500).ifBlank { null },
+                            "rejectionReason" to if (approved) null else rejectionReason.trim().take(400),
+                            "evidencePhotoId" to evidencePhotoId,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    tx.set(
+                        db.collection("stage_progress_history").document(central.newCloudId("sthist")),
+                        compactMap(
+                            "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                            "orderId" to assignment.orderId,
+                            "orderNumber" to assignment.orderNumber,
+                            "shoeId" to assignment.shoeId,
+                            "shoeCode" to assignment.shoeCode,
+                            "assignmentId" to assignment.id,
+                            "stageCode" to assignment.stageCode,
+                            "stageName" to assignment.stageName,
+                            "previousStatus" to serverStatus,
+                            "newStatus" to if (approved) AssignmentStatus.APPROVED.name else AssignmentStatus.REWORK.name,
+                            "actorUid" to uid,
+                            "actorName" to inspectorName.take(80),
+                            "notes" to if (approved) notes.trim().take(500).ifBlank { "QC Disetujui" } else "Rework: ${rejectionReason.trim().take(400)}",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    if (approved) {
+                        tx.update(
+                            asgRef,
                             mapOf(
-                                "status" to OrderStatus.COMPLETED.name,
-                                "recognizedAtMillis" to now,
+                                "status" to AssignmentStatus.APPROVED.name,
+                                "qcRejectionReason" to null,
                                 "updatedByUid" to uid,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
+
+                        val earningId = central.newCloudId("earn")
+                        tx.set(
+                            db.collection("technician_earnings").document(earningId),
+                            compactMap(
+                                "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                                "technicianId" to techId,
+                                "technicianName" to (assignment.technicianName ?: "Teknisi").take(80),
+                                "assignmentId" to assignment.id,
+                                "shoeId" to assignment.shoeId,
+                                "shoeCode" to assignment.shoeCode,
+                                "serviceName" to assignment.serviceName,
+                                "stageName" to assignment.stageName,
+                                "amountRp" to serverWageSnapshot.coerceAtLeast(0L),
+                                "periodMonth" to Formatters.currentPeriodMonth(),
+                                "paidStatus" to PaidStatus.UNPAID.name,
+                                "earnedAtMillis" to now,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+
+                        if (nextStageRef != null && nextStageSnap != null && nextStageSnap.exists() &&
+                            nextStageSnap.getString("status") == AssignmentStatus.LOCKED.name
+                        ) {
+                            tx.update(
+                                nextStageRef,
+                                mapOf(
+                                    "status" to AssignmentStatus.WAITING.name,
+                                    "updatedByUid" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            if (shoeSnap.exists()) {
+                                tx.update(
+                                    shoeRef,
+                                    mapOf(
+                                        "status" to ShoeStatus.WAITING.name,
+                                        "currentStageIndex" to (assignment.stageOrder + 1L),
+                                        "updatedByUid" to uid,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        } else {
+                            val totalStages = shoeSnap.getLong("totalStages")
+                                ?: currentShoe?.totalStages
+                                ?: (assignment.stageOrder + 1L)
+                            val existingRevMillis = shoeSnap.getLong("recognizedRevenueAtMillis")
+                                ?: currentShoe?.recognizedRevenueAtMillis
+                            if (shoeSnap.exists()) {
+                                tx.update(
+                                    shoeRef,
+                                    mapOf(
+                                        "status" to ShoeStatus.COMPLETED.name,
+                                        "currentStageIndex" to totalStages,
+                                        "recognizedRevenueAtMillis" to (existingRevMillis ?: now),
+                                        "updatedByUid" to uid,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            val allShoesDone = siblingShoesInOrder.all {
+                                it.id == assignment.shoeId || it.status == ShoeStatus.COMPLETED.name
+                            }
+                            if (allShoesDone) {
+                                tx.update(
+                                    orderRef,
+                                    mapOf(
+                                        "status" to OrderStatus.COMPLETED.name,
+                                        "recognizedAtMillis" to now,
+                                        "updatedByUid" to uid,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        }
+
+                        tx.set(
+                            db.collection("audit_logs").document(central.newCloudId("log")),
+                            central.buildAuditMap(
+                                actorUid = uid,
+                                actorName = actor.displayName,
+                                actorRole = actor.role,
+                                action = "QC_APPROVED",
+                                entityType = "qc_inspections",
+                                entityId = qcId,
+                                details = "QC Disetujui untuk ${assignment.shoeCode} - ${assignment.stageName} (${assignment.technicianName}). Upah ${Formatters.formatRupiah(serverWageSnapshot)} dicatat."
+                            )
+                        )
+                    } else {
+                        tx.update(
+                            asgRef,
+                            mapOf(
+                                "status" to AssignmentStatus.REWORK.name,
+                                "qcRejectionReason" to rejectionReason.trim().take(400),
+                                "reworkCount" to (serverReworkCount + 1L),
+                                "updatedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        if (shoeSnap.exists()) {
+                            tx.update(
+                                shoeRef,
+                                mapOf(
+                                    "status" to ShoeStatus.REWORK.name,
+                                    "updatedByUid" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                        tx.set(
+                            db.collection("audit_logs").document(central.newCloudId("log")),
+                            central.buildAuditMap(
+                                actorUid = uid,
+                                actorName = actor.displayName,
+                                actorRole = actor.role,
+                                action = "QC_REJECTED",
+                                entityType = "qc_inspections",
+                                entityId = qcId,
+                                details = "QC Ditolak (Rework) untuk ${assignment.shoeCode} - ${assignment.stageName}. Alasan: ${rejectionReason.trim()}"
+                            )
+                        )
                     }
-                }
-
-                batch.set(
-                    db.collection("audit_logs").document(central.newCloudId("log")),
-                    central.buildAuditMap(
-                        actorUid = uid,
-                        actorName = actor.displayName,
-                        actorRole = actor.role,
-                        action = "QC_APPROVED",
-                        entityType = "qc_inspections",
-                        entityId = qcId,
-                        details = "QC Disetujui untuk ${assignment.shoeCode} - ${assignment.stageName} (${assignment.technicianName}). Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} dicatat."
-                    )
-                )
-            } else {
-                batch.update(
-                    db.collection("work_assignments").document(assignment.id),
-                    mapOf(
-                        "status" to AssignmentStatus.REWORK.name,
-                        "qcRejectionReason" to rejectionReason.trim().take(400),
-                        "reworkCount" to (assignment.reworkCount + 1L),
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.update(
-                    db.collection("shoes").document(assignment.shoeId),
-                    mapOf(
-                        "status" to ShoeStatus.REWORK.name,
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.set(
-                    db.collection("audit_logs").document(central.newCloudId("log")),
-                    central.buildAuditMap(
-                        actorUid = uid,
-                        actorName = actor.displayName,
-                        actorRole = actor.role,
-                        action = "QC_REJECTED",
-                        entityType = "qc_inspections",
-                        entityId = qcId,
-                        details = "QC Ditolak (Rework) untuk ${assignment.shoeCode} - ${assignment.stageName}. Alasan: ${rejectionReason.trim()}"
-                    )
-                )
+                }.await()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, FirestoreOperationType.WRITE, "qc_inspections", auth)
+                Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
             }
-
-            batch.commit().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, FirestoreOperationType.WRITE, "qc_inspections", auth)
-            Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
         }
     }
 

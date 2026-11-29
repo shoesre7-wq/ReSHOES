@@ -137,9 +137,9 @@ object GoogleDrivePathPolicy {
  */
 class OkHttpDriveImageClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -223,7 +223,7 @@ class OkHttpDriveImageClient(
                     val errCode = json.optString("code", "DRIVE_ERROR")
                     val errMsg = json.optString("error", "Upload ke Google Drive gagal.")
                     val isAuthExpired = errCode == "UNAUTHENTICATED"
-                    val isRetryable = errCode in setOf("INTERNAL_ERROR", "RATE_LIMITED", "LOCK_TIMEOUT")
+                    val isRetryable = errCode in setOf("INTERNAL_ERROR", "RATE_LIMITED", "LOCK_TIMEOUT", "LOCK_BUSY")
                     return@withContext DriveUploadOutcome.Failure(
                         code = errCode,
                         message = errMsg,

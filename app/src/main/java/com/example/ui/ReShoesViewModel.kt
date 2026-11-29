@@ -18,6 +18,7 @@ import com.example.data.OpexCategoryCode
 import com.example.data.OpexStatus
 import com.example.data.Order
 import com.example.data.OrderPhoto
+import com.example.data.OrderStatus
 import com.example.data.OtherFinancialEntry
 import com.example.data.OtherFinancialType
 import com.example.data.OwnerExpenseCategory
@@ -58,7 +59,11 @@ import com.example.data.remote.FirestoreCentralRepository
 import com.example.data.remote.FirestoreManagementWrites
 import com.example.data.remote.FirestoreOperationalWrites
 import com.example.data.remote.ImageUploadQueueState
+import com.example.data.remote.MutationIdempotencyGuard
 import com.example.data.remote.OrderPhotoUploadTask
+import com.example.data.remote.OrderStatusChangeEvent
+import com.example.data.remote.OrderStatusSyncRepository
+import com.example.data.remote.OrderSyncCacheState
 import com.example.data.remote.SyncStage
 import com.example.data.remote.WorkPhotoUploadTask
 import com.example.data.remote.WorkshopInvite
@@ -119,6 +124,8 @@ data class ReShoesUiState(
     val cloudMembership: CloudMembershipState = CloudMembershipState.Loading,
     val activeMember: WorkshopMember? = null,
     val cloudSyncState: CloudSyncState = CloudSyncState(),
+    val orderSyncState: OrderSyncCacheState = OrderSyncCacheState(),
+    val recentOrderStatusEvents: List<OrderStatusChangeEvent> = emptyList(),
     val imageUploadState: ImageUploadQueueState = ImageUploadQueueState(),
     val sessionExpired: Boolean = false,
     val workshopMembers: List<WorkshopMember> = emptyList(),
@@ -283,7 +290,12 @@ class ReShoesViewModel(
     private val repository: ReShoesRepository,
     private val cloudRepo: FirestoreCentralRepository,
     private val isOnlineFlow: Flow<Boolean>,
-    private val currentUser: FirebaseUser
+    private val currentUser: FirebaseUser,
+    private val orderStatusSyncRepo: OrderStatusSyncRepository = OrderStatusSyncRepository(
+        firestore = cloudRepo.firestore,
+        localDb = cloudRepo.localDb,
+        auth = cloudRepo.auth
+    )
 ) : ViewModel() {
 
     private val financeRepo = ReShoesFinanceRepository(repository)
@@ -312,6 +324,7 @@ class ReShoesViewModel(
     private var membershipJob: Job? = null
     private var ownerAccountJobs = mutableListOf<Job>()
     private var currentActiveRoute: String = "dashboard"
+    private val idempotencyGuard = MutationIdempotencyGuard(cooldownWindowMs = 2_000L)
 
     private val _uiState = MutableStateFlow(ReShoesUiState())
     val uiState: StateFlow<ReShoesUiState> = _uiState.asStateFlow()
@@ -331,7 +344,31 @@ class ReShoesViewModel(
             startLocalRoomObservers()
             observeConnectivity()
             observeImageUploadQueue()
+            observeOrderStatusSync()
             startMembershipWatcher()
+        }
+    }
+
+    private fun observeOrderStatusSync() {
+        viewModelScope.launch {
+            orderStatusSyncRepo.syncState.collect { syncCache ->
+                _uiState.update { it.copy(orderSyncState = syncCache) }
+            }
+        }
+        viewModelScope.launch {
+            orderStatusSyncRepo.statusChangeEvents.collect { event ->
+                _uiState.update { state ->
+                    state.copy(
+                        recentOrderStatusEvents = (listOf(event) + state.recentOrderStatusEvents).take(20)
+                    )
+                }
+                // Notify user in real time when another workshop account updates an order status
+                if (event.changedByUid != null && event.changedByUid != currentUser.uid) {
+                    _snackbar.tryEmit(
+                        "Update Real-Time: ${event.orderNumber} (${event.previousStatus.labelId} -> ${event.newStatus.labelId})"
+                    )
+                }
+            }
         }
     }
 
@@ -417,6 +454,21 @@ class ReShoesViewModel(
                                 authErrorMessage = null
                             )
                         }
+                        orderStatusSyncRepo.startRealtimeOrderSync(
+                            member = member,
+                            scope = viewModelScope
+                        ) { stage, lastSynced, err ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    sessionExpired = state.sessionExpired || stage == SyncStage.SESSION_EXPIRED,
+                                    cloudSyncState = state.cloudSyncState.copy(
+                                        stage = if (!state.cloudSyncState.isOnline && stage != SyncStage.SESSION_EXPIRED) SyncStage.OFFLINE_CACHE else stage,
+                                        lastSyncedAtMillis = lastSynced ?: state.cloudSyncState.lastSyncedAtMillis,
+                                        lastError = err ?: state.cloudSyncState.lastError
+                                    )
+                                )
+                            }
+                        }
                         cloudRepo.startRealtimeSync(
                             member = member,
                             scope = viewModelScope,
@@ -427,7 +479,7 @@ class ReShoesViewModel(
                                     sessionExpired = state.sessionExpired || stage == SyncStage.SESSION_EXPIRED,
                                     cloudSyncState = state.cloudSyncState.copy(
                                         stage = if (!state.cloudSyncState.isOnline && stage != SyncStage.SESSION_EXPIRED) SyncStage.OFFLINE_CACHE else stage,
-                                        activeListenersCount = count,
+                                        activeListenersCount = count + 1,
                                         lastSyncedAtMillis = lastSynced ?: state.cloudSyncState.lastSyncedAtMillis,
                                         lastError = err
                                     )
@@ -441,6 +493,7 @@ class ReShoesViewModel(
                         }
                     }
                     is CloudMembershipState.Deactivated -> {
+                        orderStatusSyncRepo.stopRealtimeOrderSync()
                         cloudRepo.stopRealtimeSync()
                         detachOwnerAccountListeners()
                         _uiState.update {
@@ -453,6 +506,7 @@ class ReShoesViewModel(
                         }
                     }
                     is CloudMembershipState.Uninvited -> {
+                        orderStatusSyncRepo.stopRealtimeOrderSync()
                         cloudRepo.stopRealtimeSync()
                         detachOwnerAccountListeners()
                         _uiState.update {
@@ -509,6 +563,7 @@ class ReShoesViewModel(
         membershipJob?.cancel()
         membershipJob = null
         detachOwnerAccountListeners()
+        orderStatusSyncRepo.stopRealtimeOrderSync()
         cloudRepo.stopRealtimeSync()
         aiAnalysisJob?.cancel()
     }
@@ -624,7 +679,7 @@ class ReShoesViewModel(
         successMsg: (Any?) -> String? = { null },
         block: suspend () -> Result<Any?>
     ) {
-        if (mutationKey in _uiState.value.inFlightMutations) return
+        if (!idempotencyGuard.tryAcquire(mutationKey)) return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -633,13 +688,20 @@ class ReShoesViewModel(
                     inFlightMutations = it.inFlightMutations + mutationKey
                 )
             }
-            val result = block()
-            _uiState.update {
-                val remaining = it.inFlightMutations - mutationKey
-                it.copy(
-                    isBusy = remaining.isNotEmpty(),
-                    inFlightMutations = remaining
-                )
+            var succeeded = false
+            val result = try {
+                val res = block()
+                succeeded = res.isSuccess
+                res
+            } finally {
+                idempotencyGuard.release(mutationKey, succeeded = succeeded)
+                _uiState.update {
+                    val remaining = it.inFlightMutations - mutationKey
+                    it.copy(
+                        isBusy = remaining.isNotEmpty(),
+                        inFlightMutations = remaining
+                    )
+                }
             }
             result.onSuccess { data ->
                 successMsg(data)?.let { _snackbar.tryEmit(it) }
@@ -777,6 +839,36 @@ class ReShoesViewModel(
 
     fun clearRecentlyCreatedOrderNumber() {
         _uiState.update { it.copy(recentlyCreatedOrderNumber = null) }
+    }
+
+    /**
+     * Updates an order's status with optimistic local Room caching and automatic rollback on failure,
+     * propagating real-time status changes across all 6 workshop accounts.
+     */
+    fun updateOrderStatus(
+        orderId: String,
+        targetStatus: OrderStatus,
+        reason: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        val member = _uiState.value.activeMember ?: run {
+            _snackbar.tryEmit("Sesi akun aktif diperlukan untuk mengubah status order.")
+            return
+        }
+        launchCloudAction(
+            mutationKey = "order_status_${orderId}_${targetStatus.name}",
+            successMsg = {
+                onSuccess()
+                "Status order diperbarui ke ${targetStatus.labelId} (tersinkron ke 6 akun)"
+            }
+        ) {
+            orderStatusSyncRepo.updateOrderStatus(
+                actor = member,
+                orderId = orderId,
+                targetStatus = targetStatus,
+                reason = reason
+            )
+        }
     }
 
     fun addPhotosToOrder(

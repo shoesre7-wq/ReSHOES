@@ -59,7 +59,7 @@ class FirestoreManagementWrites(
             }
         }
 
-    // --- 1. Master Service Templates ---
+    // --- 1. Master Service Templates (Atomic Optimistic-Lock Transaction + Input Validation) ---
     suspend fun saveServiceTemplateVersion(
         actor: PinAccount,
         template: ServiceTemplate,
@@ -67,64 +67,85 @@ class FirestoreManagementWrites(
         description: String,
         stages: List<ServiceStageConfig>
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val uid = central.requireUid()
-            require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
-                "Hanya Owner atau Admin yang dapat mengubah Master Layanan."
-            }
-            val nextVersion = template.version + 1L
-            val docRef = db.collection("service_templates").document(template.id)
-            val exists = docRef.get().await().exists()
-            val batch = db.batch()
-            if (exists) {
-                batch.update(
-                    docRef,
-                    compactMap(
-                        "name" to name.trim().take(80),
-                        "description" to description.trim().take(300).ifBlank { null },
-                        "version" to nextVersion,
-                        "active" to template.active,
-                        "stagesJson" to JsonCodec.encodeStages(stages),
-                        "updatedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
+        ConnectivityLatencyTracker.measureResult(
+            operation = ConnectivityOperation.PRICE_TEMPLATE_UPDATE,
+            detail = template.id
+        ) {
+            try {
+                val uid = central.requireUid()
+                require(actor.appRole in listOf(AppRole.OWNER, AppRole.ADMIN)) {
+                    "Hanya Owner atau Admin yang dapat mengubah Master Layanan."
+                }
+                val inputCheck = ServiceTemplateIntegrityGuard.validateInputs(name, stages)
+                require(inputCheck.valid) { inputCheck.errorMessage ?: "Data layanan tidak valid." }
+
+                val docRef = db.collection("service_templates").document(template.id)
+                val cleanName = name.trim().take(80)
+                val cleanDesc = description.trim().take(300).ifBlank { null }
+                val encodedStages = JsonCodec.encodeStages(stages)
+
+                db.runTransaction { tx ->
+                    val snap = tx.get(docRef)
+                    val currentServerVersion = if (snap.exists()) snap.getLong("version") ?: 1L else null
+                    val conflictCheck = ServiceTemplateIntegrityGuard.checkOptimisticVersion(
+                        expectedClientVersion = template.version,
+                        currentServerVersion = currentServerVersion
                     )
-                )
-            } else {
-                batch.set(
-                    docRef,
-                    compactMap(
-                        "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
-                        "code" to template.code,
-                        "name" to name.trim().take(80),
-                        "description" to description.trim().take(300).ifBlank { null },
-                        "version" to nextVersion,
-                        "active" to template.active,
-                        "stagesJson" to JsonCodec.encodeStages(stages),
-                        "updatedByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    if (!conflictCheck.valid) {
+                        throw IllegalStateException(conflictCheck.errorMessage ?: "Konflik versi Master Layanan.")
+                    }
+                    val nextVersion = ServiceTemplateIntegrityGuard.nextServerVersion(currentServerVersion)
+
+                    if (snap.exists()) {
+                        tx.update(
+                            docRef,
+                            compactMap(
+                                "name" to cleanName,
+                                "description" to cleanDesc,
+                                "version" to nextVersion,
+                                "active" to template.active,
+                                "stagesJson" to encodedStages,
+                                "updatedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.set(
+                            docRef,
+                            compactMap(
+                                "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                                "code" to template.code,
+                                "name" to cleanName,
+                                "description" to cleanDesc,
+                                "version" to nextVersion,
+                                "active" to template.active,
+                                "stagesJson" to encodedStages,
+                                "updatedByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    tx.set(
+                        db.collection("audit_logs").document(central.newCloudId("log")),
+                        central.buildAuditMap(
+                            actorUid = uid,
+                            actorName = actor.displayName,
+                            actorRole = actor.role,
+                            action = "SERVICE_TEMPLATE_UPDATED",
+                            entityType = "service_templates",
+                            entityId = template.id,
+                            details = "Template $cleanName diperbarui ke v$nextVersion (${stages.size} tahap)"
+                        )
                     )
-                )
+                }.await()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, FirestoreOperationType.WRITE, "service_templates/${template.id}", auth)
+                Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
             }
-            batch.set(
-                db.collection("audit_logs").document(central.newCloudId("log")),
-                central.buildAuditMap(
-                    actorUid = uid,
-                    actorName = actor.displayName,
-                    actorRole = actor.role,
-                    action = "SERVICE_TEMPLATE_UPDATED",
-                    entityType = "service_templates",
-                    entityId = template.id,
-                    details = "Template ${name.trim()} diperbarui ke v$nextVersion (${stages.size} tahap)"
-                )
-            )
-            batch.commit().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, FirestoreOperationType.WRITE, "service_templates/${template.id}", auth)
-            Result.failure(IllegalStateException(friendlyFirestoreErrorMessage(e), e))
         }
     }
 
@@ -710,14 +731,14 @@ class FirestoreManagementWrites(
                 out
             }.await()
 
-            // Sync matching earnings paidStatus in batch
+            // Sync matching earnings paidStatus in chunked batches (strictly <= 400 ops per Firestore batch)
             val targetPaidStatus = if (newOutstanding == 0L) PaidStatus.PAID.name else PaidStatus.PARTIALLY_PAID.name
             val matching = allEarnings.filter {
                 it.technicianId == payroll.technicianId && it.periodMonth == payroll.periodMonth
             }
-            if (matching.isNotEmpty()) {
+            FirestoreBatchChunker.chunk(matching).forEach { chunk ->
                 val batch = db.batch()
-                matching.forEach { e ->
+                chunk.forEach { e ->
                     batch.update(
                         db.collection("technician_earnings").document(e.id),
                         mapOf("payrollId" to payroll.id, "paidStatus" to targetPaidStatus)
@@ -917,11 +938,11 @@ class FirestoreManagementWrites(
             val eligibleShoes = shoes.filter { !it.archived && it.orderId in eligibleOrderIds }
             val eligibleAsg = assignments.filter { !it.archived && it.orderId in eligibleOrderIds }
 
-            val batch = db.batch()
+            // Chunk archival updates (strictly <= 400 ops/batch) so large 2-month cycles never exceed Firestore's 500-write batch cap
+            val archiveOps = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
             eligibleOrders.forEach { o ->
-                batch.update(
-                    db.collection("orders").document(o.id),
-                    mapOf(
+                archiveOps.add(
+                    db.collection("orders").document(o.id) to mapOf(
                         "status" to OrderStatus.ARCHIVED.name,
                         "archived" to true,
                         "archiveBatchId" to batchItem.id,
@@ -931,9 +952,8 @@ class FirestoreManagementWrites(
                 )
             }
             eligibleShoes.forEach { s ->
-                batch.update(
-                    db.collection("shoes").document(s.id),
-                    mapOf(
+                archiveOps.add(
+                    db.collection("shoes").document(s.id) to mapOf(
                         "status" to ShoeStatus.ARCHIVED.name,
                         "archived" to true,
                         "archiveBatchId" to batchItem.id,
@@ -943,9 +963,8 @@ class FirestoreManagementWrites(
                 )
             }
             eligibleAsg.forEach { a ->
-                batch.update(
-                    db.collection("work_assignments").document(a.id),
-                    mapOf(
+                archiveOps.add(
+                    db.collection("work_assignments").document(a.id) to mapOf(
                         "status" to AssignmentStatus.ARCHIVED.name,
                         "archived" to true,
                         "archiveBatchId" to batchItem.id,
@@ -954,7 +973,14 @@ class FirestoreManagementWrites(
                     )
                 )
             }
-            batch.update(
+            FirestoreBatchChunker.chunk(archiveOps).forEach { chunk ->
+                val chunkBatch = db.batch()
+                chunk.forEach { (docRef, payload) -> chunkBatch.update(docRef, payload) }
+                chunkBatch.commit().await()
+            }
+
+            val finalBatch = db.batch()
+            finalBatch.update(
                 db.collection("archive_batches").document(batchItem.id),
                 mapOf(
                     "status" to ArchiveStatus.RESET_EXECUTED.name,
@@ -963,7 +989,7 @@ class FirestoreManagementWrites(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.update(
+            finalBatch.update(
                 db.collection("system_settings").document("settings_default"),
                 mapOf(
                     "lastArchivePeriod" to batchItem.periodLabel,
@@ -972,7 +998,7 @@ class FirestoreManagementWrites(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.set(
+            finalBatch.set(
                 db.collection("audit_logs").document(central.newCloudId("log")),
                 central.buildAuditMap(
                     actorUid = uid,
@@ -984,7 +1010,7 @@ class FirestoreManagementWrites(
                     details = "Reset operasional periode ${batchItem.periodLabel} selesai (${eligibleOrders.size} order diarsipkan)."
                 )
             )
-            batch.commit().await()
+            finalBatch.commit().await()
             Result.success(eligibleOrders.size)
         } catch (e: CancellationException) {
             throw e

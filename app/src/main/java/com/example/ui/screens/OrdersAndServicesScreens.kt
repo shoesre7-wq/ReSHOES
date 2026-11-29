@@ -844,6 +844,7 @@ private fun EditShoeFinancialsDialog(
 @Composable
 fun CreateOrderDialog(
     serviceTemplates: List<ServiceTemplate> = emptyList(),
+    isSubmitting: Boolean = false,
     onDismiss: () -> Unit,
     onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput, Context, List<PendingOrderPhoto>) -> Unit
 ) {
@@ -1723,8 +1724,10 @@ fun CreateOrderDialog(
         },
         confirmButton = {
             GoldAccentButton(
-                text = "Simpan Order",
+                text = if (isSubmitting) "Menyimpan..." else "Simpan Order",
+                enabled = !isSubmitting,
                 onClick = {
+                    if (isSubmitting) return@GoldAccentButton
                     val trimmedName = customerName.trim()
                     if (trimmedName.isEmpty()) {
                         validationError = "Nama pelanggan wajib diisi."
@@ -1761,7 +1764,7 @@ fun CreateOrderDialog(
             )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) {
                 Text("Batal", color = AppColors.TextSecondary)
             }
         }
