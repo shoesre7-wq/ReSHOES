@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
@@ -419,7 +420,7 @@ fun DashboardScreen(
                         )
                         QuickModuleTile(
                             title = "Layanan",
-                            subtitle = "${uiState.serviceTemplates.size} master",
+                            subtitle = "${uiState.activeCatalogItems.size} katalog",
                             icon = Icons.Outlined.Layers,
                             modifier = Modifier.weight(1f).testTag("hub_services"),
                             onClick = { onNavigateRoute("services") }
@@ -441,8 +442,8 @@ fun DashboardScreen(
                             onClick = { onNavigateRoute("reports") }
                         )
                         QuickModuleTile(
-                            title = "Arsip 2-Bln",
-                            subtitle = "${uiState.archiveBatches.size} batch",
+                            title = "Reset & Arsip",
+                            subtitle = "Order bulanan",
                             icon = Icons.Outlined.Archive,
                             modifier = Modifier.weight(1f).testTag("hub_archive"),
                             onClick = { onNavigateRoute("archive") }
@@ -455,12 +456,20 @@ fun DashboardScreen(
                             onClick = { onNavigateRoute("audit_profile") }
                         )
                     }
+                    val lowStockCount = uiState.lowStockInventoryItems.size
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickModuleTile(
+                            title = "Inventory",
+                            subtitle = if (lowStockCount > 0) "$lowStockCount perlu reorder" else "${uiState.effectiveInventoryItems.size} item stok",
+                            icon = Icons.Outlined.Inventory2,
+                            modifier = Modifier.weight(1f).testTag("hub_inventory"),
+                            onClick = { onNavigateRoute("inventory") }
+                        )
                         QuickModuleTile(
                             title = "Printer & WA",
                             subtitle = "${uiState.printerReceiptSettings.paperWidthMm}mm • ${uiState.whatsAppTemplates.size} tpl",
                             icon = Icons.Outlined.Print,
-                            modifier = Modifier.fillMaxWidth().testTag("hub_printer_whatsapp"),
+                            modifier = Modifier.weight(1f).testTag("hub_printer_whatsapp"),
                             onClick = { onNavigateRoute("pos_printer_whatsapp") }
                         )
                     }

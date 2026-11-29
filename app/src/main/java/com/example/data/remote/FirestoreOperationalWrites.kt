@@ -3,9 +3,13 @@ package com.example.data.remote
 import android.content.Context
 import com.example.data.AppRole
 import com.example.data.AssignmentStatus
+import com.example.data.CatalogInventoryResolver
+import com.example.data.DefaultInventoryCatalog
 import com.example.data.DefaultMasterData
 import com.example.data.DrivePhotoCategory
 import com.example.data.DriveRootSection
+import com.example.data.InventoryMovementType
+import com.example.data.MasterServiceItem
 import com.example.data.NewShoeInput
 import com.example.data.Order
 import com.example.data.OrderPaymentStatus
@@ -18,6 +22,7 @@ import com.example.data.PhotoUploadStatus
 import com.example.data.PinAccount
 import com.example.data.PosOrderBillingInput
 import com.example.data.PrinterReceiptSettings
+import com.example.data.ReShoesMasterCatalog
 import com.example.data.ServiceCode
 import com.example.data.ServiceTemplate
 import com.example.data.Shoe
@@ -41,7 +46,8 @@ import java.util.Locale
 data class CreatedOrderResult(
     val orderNumber: String,
     val orderId: String,
-    val uploadTasks: List<OrderPhotoUploadTask>
+    val uploadTasks: List<OrderPhotoUploadTask>,
+    val inventoryDeductionSummary: String? = null
 )
 
 /**
@@ -72,7 +78,8 @@ class FirestoreOperationalWrites(
         activeTemplates: List<ServiceTemplate>,
         billing: PosOrderBillingInput,
         appContext: Context?,
-        initialPhotos: List<PendingOrderPhoto>
+        initialPhotos: List<PendingOrderPhoto>,
+        effectiveCatalogItems: List<MasterServiceItem> = ReShoesMasterCatalog.items
     ): Result<CreatedOrderResult> = withContext(Dispatchers.IO) {
         val writtenFiles = mutableListOf<File>()
         try {
@@ -197,9 +204,25 @@ class FirestoreOperationalWrites(
                 }
             }
 
+            val inventoryDeductions = CatalogInventoryResolver.aggregateOrderInventoryDeductions(
+                shoes = shoeInputs,
+                catalogItems = effectiveCatalogItems
+            )
+            val shoeIndicesByInvId = linkedMapOf<String, MutableList<Int>>()
+            shoeInputs.forEachIndexed { idx, shoeInput ->
+                val invId = CatalogInventoryResolver.resolveInventoryItemIdForShoe(shoeInput, effectiveCatalogItems)
+                if (!invId.isNullOrBlank()) {
+                    shoeIndicesByInvId.getOrPut(invId) { mutableListOf() }.add(idx)
+                }
+            }
+
             val settingsRef = db.collection("system_settings").document("settings_default")
-            val createdOrderNumber = db.runTransaction { tx ->
+            val (createdOrderNumber, invSummaryNote) = db.runTransaction { tx ->
+                // Firestore requires ALL tx.get() calls BEFORE any tx.set()/tx.update()
                 val settingsSnap = tx.get(settingsRef)
+                val invSnaps = inventoryDeductions.keys.associateWith { invId ->
+                    tx.get(db.collection("inventory_items").document(invId))
+                }
                 val currentSeq = (settingsSnap.get("orderSequence") as? Number)?.toLong() ?: 0L
                 val nextSeq = currentSeq + 1L
                 val orderNumber = String.format(Locale.US, "ORD-%04d", nextSeq)
@@ -351,6 +374,101 @@ class FirestoreOperationalWrites(
                     tx.set(db.collection("order_photos").document(photoId), photoMap)
                 }
 
+                // Atomic automatic inventory stock-out for services linked to inventory items (e.g., Custom Sole - Vibram)
+                val stockNoteParts = mutableListOf<String>()
+                inventoryDeductions.forEach { (invId, qtyUsedInt) ->
+                    val qtyUsed = qtyUsedInt.toLong().coerceAtLeast(1L)
+                    val invRef = db.collection("inventory_items").document(invId)
+                    val invSnap = invSnaps[invId]
+                    val fallbackItem = DefaultInventoryCatalog.findById(invId)
+                    val itemName = invSnap?.getString("name")?.takeIf { it.isNotBlank() }
+                        ?: fallbackItem?.name
+                        ?: invId
+                    val itemUnit = invSnap?.getString("unit")?.takeIf { it.isNotBlank() }
+                        ?: fallbackItem?.unit
+                        ?: "pasang"
+                    val unitCostRp = (invSnap?.get("unitCostRp") as? Number)?.toLong()?.coerceAtLeast(0L)
+                        ?: fallbackItem?.unitCostRp
+                        ?: 0L
+                    val reorderLevel = (invSnap?.get("reorderLevel") as? Number)?.toLong()?.coerceAtLeast(0L)
+                        ?: fallbackItem?.reorderLevel
+                        ?: 2L
+                    val stockBefore = if (invSnap != null && invSnap.exists()) {
+                        (invSnap.get("currentStock") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                    } else {
+                        0L
+                    }
+                    val stockAfter = (stockBefore - qtyUsed).coerceAtLeast(0L)
+
+                    if (invSnap != null && invSnap.exists()) {
+                        tx.update(
+                            invRef,
+                            mapOf(
+                                "currentStock" to stockAfter,
+                                "updatedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.set(
+                            invRef,
+                            compactMap(
+                                "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                                "skuCode" to (fallbackItem?.skuCode ?: invId).take(64),
+                                "name" to itemName.take(100),
+                                "category" to (fallbackItem?.category ?: "Custom Sole").take(60),
+                                "unit" to itemUnit.take(30),
+                                "currentStock" to stockAfter,
+                                "reorderLevel" to reorderLevel.coerceIn(0L, 100_000L),
+                                "reorderTargetQty" to (fallbackItem?.reorderTargetQty ?: 5L).coerceIn(0L, 100_000L),
+                                "unitCostRp" to unitCostRp.coerceIn(0L, 100_000_000L),
+                                "active" to true,
+                                "updatedByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+
+                    val matchedCodes = shoeIndicesByInvId[invId]
+                        .orEmpty()
+                        .joinToString(", ") { idx -> String.format(Locale.US, "RS-%04d-%02d", nextSeq, idx + 1) }
+                        .take(60)
+                        .ifBlank { null }
+
+                    val movId = central.newCloudId("invmov")
+                    tx.set(
+                        db.collection("inventory_movements").document(movId),
+                        compactMap(
+                            "workshopId" to WorkshopCloudConstants.WORKSHOP_ID,
+                            "itemId" to invId,
+                            "itemName" to itemName.take(100),
+                            "movementType" to InventoryMovementType.STOCK_OUT_ORDER.name,
+                            "quantityDelta" to -qtyUsed,
+                            "stockBefore" to stockBefore,
+                            "stockAfter" to stockAfter,
+                            "unitCostRp" to unitCostRp.coerceIn(0L, 100_000_000L),
+                            "referenceOrderId" to orderId,
+                            "referenceOrderNumber" to orderNumber,
+                            "referenceShoeCode" to matchedCodes,
+                            "notes" to "Stok keluar otomatis Order $orderNumber (${customerName.trim()})".take(300),
+                            "actorUid" to uid,
+                            "actorName" to actor.displayName.take(80),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    val alertText = when {
+                        stockAfter <= 0L -> "$itemName -$qtyUsed (HABIS, segera reorder!)"
+                        stockAfter <= reorderLevel -> "$itemName -$qtyUsed (sisa $stockAfter, perlu reorder)"
+                        else -> "$itemName -$qtyUsed (sisa $stockAfter)"
+                    }
+                    stockNoteParts.add(alertText)
+                }
+
+                val stockSummary = stockNoteParts.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                val auditInvSuffix = if (!stockSummary.isNullOrBlank()) " • Stok: $stockSummary" else ""
+
                 tx.set(
                     db.collection("audit_logs").document(central.newCloudId("log")),
                     central.buildAuditMap(
@@ -360,18 +478,19 @@ class FirestoreOperationalWrites(
                         action = "ORDER_CREATED",
                         entityType = "orders",
                         entityId = orderId,
-                        details = "Order POS $orderNumber untuk ${customerName.trim()} (${shoeInputs.size} sepatu, ${preparedPhotos.size} foto, Tagihan ${Formatters.formatRupiah(totalBillRp)}, Bayar ${Formatters.formatRupiah(paidNowRp)} [$payStatus])"
+                        details = "Order POS $orderNumber untuk ${customerName.trim()} (${shoeInputs.size} sepatu, ${preparedPhotos.size} foto, Tagihan ${Formatters.formatRupiah(totalBillRp)}, Bayar ${Formatters.formatRupiah(paidNowRp)} [$payStatus])$auditInvSuffix"
                     )
                 )
 
-                orderNumber
+                Pair(orderNumber, stockSummary)
             }.await()
 
             Result.success(
                 CreatedOrderResult(
                     orderNumber = createdOrderNumber,
                     orderId = orderId,
-                    uploadTasks = uploadTasks
+                    uploadTasks = uploadTasks,
+                    inventoryDeductionSummary = invSummaryNote
                 )
             )
         } catch (e: CancellationException) {

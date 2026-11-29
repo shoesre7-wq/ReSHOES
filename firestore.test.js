@@ -1411,5 +1411,374 @@ test("Google Drive Owner photos: all 6 accounts upload & sync Drive File IDs, WA
   await assertFails(outDb.collection("work_photos").doc("pho_drv_t1").get());
 });
 
+// =========================================================================
+// 9. SINGLE-ORDER DELETION & MONTHLY DATABASE RESET RBAC TESTS
+// =========================================================================
+
+test("Order deletion & monthly reset: Owner/Admin RBAC, PAYROLL_RECEIPT protection, and Technician/Outsider denial", async () => {
+  await seedSixAccountRoster();
+  const ts = pastDate(15000);
+  const ts2 = pastDate(2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // Active order (can be deleted by Admin or Owner)
+    await db.collection("orders").doc("ord_del_active").set({
+      workshopId: WORKSHOP_ID,
+      orderNumber: "ORD-0091",
+      customerName: "Budi Santoso",
+      status: "OPEN",
+      totalShoes: 1,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      totalBillRp: 120000,
+      amountPaidRp: 50000,
+      paymentStatus: "DP",
+      createdByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("shoes").doc("sh_del_active").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_del_active",
+      orderNumber: "ORD-0091",
+      shoeCode: "RS-0091-01",
+      customerName: "Budi Santoso",
+      brand: "Nike",
+      serviceCode: "DEEP_CLEAN",
+      serviceName: "Deep Clean",
+      templateId: "tpl_deep_clean",
+      templateVersion: 1,
+      qrPayload: "RESHOES|ORD-0091|RS-0091-01|DEEP_CLEAN",
+      status: "WAITING",
+      currentStageIndex: 0,
+      totalStages: 2,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("work_assignments").doc("asg_del_active").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_del_active",
+      orderNumber: "ORD-0091",
+      shoeId: "sh_del_active",
+      shoeCode: "RS-0091-01",
+      serviceCode: "DEEP_CLEAN",
+      serviceName: "Deep Clean",
+      stageCode: "CLEAN",
+      stageName: "Cleaning",
+      stageOrder: 0,
+      requiredSkill: "DEEP_CLEAN",
+      estimatedMinutes: 30,
+      wageSnapshotRp: 15000,
+      requireQc: true,
+      requirePhotoBefore: false,
+      requirePhotoProcess: false,
+      requirePhotoAfter: false,
+      status: "WAITING",
+      reworkCount: 0,
+      photoCount: 0,
+      archived: false,
+      deadlineMillis: Date.now() + 86400000,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("order_photos").doc("oph_del_active").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_del_active",
+      shoeId: "sh_del_active",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 120000,
+      docType: "INITIAL_CONDITION",
+      isPrimary: true,
+      uploadStatus: "UPLOADED",
+      uploadedByUid: ADMIN_UID,
+      uploadedByName: "Admin Workshop",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("work_photos").doc("pho_del_work").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "asg_del_active",
+      transactionId: "ord_del_active",
+      shoeId: "sh_del_active",
+      photoType: "AFTER",
+      uploadStatus: "UPLOADED",
+      uploadedByUid: TECH1_UID,
+      uploadedByName: "Andi",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Protected payroll receipt photo must NEVER be deletable
+    await db.collection("work_photos").doc("pho_payroll_receipt").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "pay_202611_tech_01",
+      transactionId: "pay_202611_tech_01",
+      photoType: "PAYROLL_RECEIPT",
+      uploadStatus: "UPLOADED",
+      uploadedByUid: OWNER_UID,
+      uploadedByName: "Owner ReShoes",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("qc_inspections").doc("qc_del_active").set({
+      workshopId: WORKSHOP_ID,
+      assignmentId: "asg_del_active",
+      shoeId: "sh_del_active",
+      shoeCode: "RS-0091-01",
+      serviceName: "Deep Clean",
+      stageName: "Cleaning",
+      technicianId: "tech_01",
+      technicianName: "Andi",
+      inspectorId: OWNER_UID,
+      inspectorUid: OWNER_UID,
+      inspectorName: "Owner ReShoes",
+      result: "APPROVED",
+      createdAt: ts,
+    });
+    await db.collection("stage_progress_history").doc("sthist_del_active").set({
+      workshopId: WORKSHOP_ID,
+      orderId: "ord_del_active",
+      orderNumber: "ORD-0091",
+      shoeId: "sh_del_active",
+      shoeCode: "RS-0091-01",
+      assignmentId: "asg_del_active",
+      stageCode: "CLEAN",
+      stageName: "Cleaning",
+      previousStatus: "WAITING",
+      newStatus: "IN_PROGRESS",
+      actorUid: TECH1_UID,
+      actorName: "Andi",
+      createdAt: ts,
+    });
+    await db.collection("whatsapp_message_logs").doc("walog_del_active").set({
+      workshopId: WORKSHOP_ID,
+      eventKey: "ord_del_active_created",
+      orderId: "ord_del_active",
+      orderNumber: "ORD-0091",
+      templateKey: "ORDER_CREATED",
+      recipientPhone: "08123456789",
+      messageBody: "Halo pesanan masuk",
+      status: "OPENED_IN_WHATSAPP",
+      isResend: false,
+      sentByUid: ADMIN_UID,
+      sentByName: "Admin Workshop",
+      createdAt: ts,
+    });
+
+    // Archived order (ONLY Owner can delete during monthly purge; Admin DENIED)
+    await db.collection("orders").doc("ord_del_archived").set({
+      workshopId: WORKSHOP_ID,
+      orderNumber: "ORD-0050",
+      customerName: "Sari Arsip",
+      status: "ARCHIVED",
+      totalShoes: 1,
+      archived: true,
+      archiveBatchId: "arc_01",
+      deadlineMillis: Date.now() - 86400000,
+      totalBillRp: 85000,
+      amountPaidRp: 85000,
+      paymentStatus: "PAID",
+      createdByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("technician_earnings").doc("earn_protected_01").set({
+      workshopId: WORKSHOP_ID,
+      technicianId: "tech_01",
+      technicianName: "Andi",
+      assignmentId: "asg_del_active",
+      shoeId: "sh_del_active",
+      shoeCode: "RS-0091-01",
+      serviceName: "Deep Clean",
+      stageName: "Cleaning",
+      amountRp: 15000,
+      periodMonth: "2026-11",
+      paidStatus: "UNPAID",
+      earnedAtMillis: Date.now(),
+      createdAt: ts,
+    });
+  });
+
+  const oDb = ownerDb();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const outDb = outsiderDb();
+
+  // Technicians & Outsider strictly denied deleting orders or any operational children
+  await assertFails(t1Db.collection("orders").doc("ord_del_active").delete());
+  await assertFails(t1Db.collection("shoes").doc("sh_del_active").delete());
+  await assertFails(t1Db.collection("work_assignments").doc("asg_del_active").delete());
+  await assertFails(t1Db.collection("work_photos").doc("pho_del_work").delete());
+  await assertFails(outDb.collection("orders").doc("ord_del_active").delete());
+
+  // Admin cannot delete archived orders or reset orderSequence to 0
+  await assertFails(aDb.collection("orders").doc("ord_del_archived").delete());
+  await assertFails(
+    aDb.collection("system_settings").doc("settings_default").update({
+      orderSequence: 0,
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts2,
+    })
+  );
+
+  // Admin CAN delete active non-archived order and its operational children
+  await assertSucceeds(aDb.collection("order_photos").doc("oph_del_active").delete());
+  await assertSucceeds(aDb.collection("work_photos").doc("pho_del_work").delete());
+  await assertSucceeds(aDb.collection("qc_inspections").doc("qc_del_active").delete());
+  await assertSucceeds(aDb.collection("stage_progress_history").doc("sthist_del_active").delete());
+  await assertSucceeds(aDb.collection("whatsapp_message_logs").doc("walog_del_active").delete());
+  await assertSucceeds(aDb.collection("work_assignments").doc("asg_del_active").delete());
+  await assertSucceeds(aDb.collection("shoes").doc("sh_del_active").delete());
+  await assertSucceeds(aDb.collection("orders").doc("ord_del_active").delete());
+
+  // Owner CAN delete archived orders during monthly reset AND reset orderSequence to 0
+  await assertSucceeds(oDb.collection("orders").doc("ord_del_archived").delete());
+  await assertSucceeds(
+    oDb.collection("system_settings").doc("settings_default").update({
+      orderSequence: 0,
+      updatedByUid: OWNER_UID,
+      updatedAt: ts2,
+    })
+  );
+
+  // Financial receipts and earnings remain strictly non-deletable even for Owner
+  await assertFails(oDb.collection("work_photos").doc("pho_payroll_receipt").delete());
+  await assertFails(oDb.collection("technician_earnings").doc("earn_protected_01").delete());
+});
+
+// =========================================================================
+// 13. MASTER SERVICE CATALOG & WORKSHOP INVENTORY RBAC & LEDGER IMMUTABILITY
+// =========================================================================
+
+test("Master Service Catalog & Inventory: Manager CRUD, auto stock-out ledger immutability, Technician/Outsider denial", async () => {
+  await seedSixAccountRoster();
+  const ts = pastDate(3000);
+  const ts2 = pastDate(1000);
+  const oDb = ownerDb();
+  const aDb = adminDb();
+  const t1Db = tech1Db();
+  const outDb = outsiderDb();
+
+  // Owner & Admin can create/update manual service catalog items with custom direct material cost
+  await assertSucceeds(
+    oDb.collection("service_catalog_items").doc("REGLUE_MINOR").set({
+      workshopId: WORKSHOP_ID,
+      catalogCode: "REGLUE_MINOR",
+      displayName: "Reglue Minor",
+      groupName: "Reglue & Repair",
+      financialCategory: "REPAIR_STRUCTURAL",
+      workshopServiceCode: "REGLUE",
+      defaultPosPriceRp: 65000,
+      defaultDirectMaterialCostRp: 15000,
+      inventoryUsageQty: 0,
+      isAddon: false,
+      active: true,
+      sortOrder: 9,
+      updatedByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin can update direct material cost manually
+  await assertSucceeds(
+    aDb.collection("service_catalog_items").doc("REGLUE_MINOR").update({
+      defaultDirectMaterialCostRp: 18000,
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts2,
+    })
+  );
+
+  // Technician can read catalog & inventory, but CANNOT mutate them
+  await assertSucceeds(
+    t1Db.collection("service_catalog_items").where("workshopId", "==", WORKSHOP_ID).get()
+  );
+  await assertFails(
+    t1Db.collection("service_catalog_items").doc("REGLUE_MINOR").update({
+      defaultDirectMaterialCostRp: 99000,
+      updatedByUid: TECH1_UID,
+      updatedAt: ts2,
+    })
+  );
+  await assertFails(outDb.collection("service_catalog_items").doc("REGLUE_MINOR").get());
+
+  // Admin creates Custom Sole - Vibram inventory item with stock-in and reorder threshold
+  await assertSucceeds(
+    aDb.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").set({
+      workshopId: WORKSHOP_ID,
+      skuCode: "INV_CUSTOM_SOLE_VIBRAM",
+      name: "Custom Sole - Vibram",
+      category: "Custom Sole",
+      unit: "pasang",
+      currentStock: 5,
+      reorderLevel: 2,
+      reorderTargetQty: 6,
+      unitCostRp: 210000,
+      supplierName: "Vibram Distributor",
+      active: true,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin deducts stock during order creation & appends immutable STOCK_OUT_ORDER ledger entry
+  await assertSucceeds(
+    aDb.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").update({
+      currentStock: 4,
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts2,
+    })
+  );
+  await assertSucceeds(
+    aDb.collection("inventory_movements").doc("invmov_001").set({
+      workshopId: WORKSHOP_ID,
+      itemId: "INV_CUSTOM_SOLE_VIBRAM",
+      itemName: "Custom Sole - Vibram",
+      movementType: "STOCK_OUT_ORDER",
+      quantityDelta: -1,
+      stockBefore: 5,
+      stockAfter: 4,
+      unitCostRp: 210000,
+      referenceOrderId: "ord_001",
+      referenceOrderNumber: "ORD-0001",
+      referenceShoeCode: "RS-0001-01",
+      notes: "Otomatis dari order Custom Sole - Vibram",
+      actorUid: ADMIN_UID,
+      actorName: "Admin Workshop",
+      createdAt: ts2,
+    })
+  );
+
+  // Negative stock rejected; movement ledger strictly immutable (no update/delete even by Owner)
+  await assertFails(
+    oDb.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").update({
+      currentStock: -1,
+      updatedByUid: OWNER_UID,
+      updatedAt: ts2,
+    })
+  );
+  await assertFails(
+    oDb.collection("inventory_movements").doc("invmov_001").update({ quantityDelta: -2 })
+  );
+  await assertFails(
+    oDb.collection("inventory_movements").doc("invmov_001").delete()
+  );
+
+  // Technician cannot write inventory or movements; Admin cannot delete inventory item; Owner CAN delete
+  await assertFails(
+    t1Db.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").update({
+      currentStock: 10,
+      updatedByUid: TECH1_UID,
+      updatedAt: ts2,
+    })
+  );
+  await assertFails(aDb.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").delete());
+  await assertSucceeds(oDb.collection("inventory_items").doc("INV_CUSTOM_SOLE_VIBRAM").delete());
+});
+
+
 
 

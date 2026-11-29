@@ -506,6 +506,61 @@ service cloud.firestore {
              isValidTs(data.updatedAt);
     }
 
+    function isValidServiceCatalogItem(data) {
+      return isWorkshop(data) &&
+             data.catalogCode is string && data.catalogCode.size() >= 2 && data.catalogCode.size() <= 64 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100 &&
+             data.groupName is string && data.groupName.size() >= 2 && data.groupName.size() <= 80 &&
+             data.financialCategory is string && data.financialCategory.size() >= 2 && data.financialCategory.size() <= 60 &&
+             data.workshopServiceCode in ['REGLUE', 'DEEP_CLEAN', 'REPAINT', 'UNYELLOWING', 'SWAP_SOLE'] &&
+             data.defaultPosPriceRp is int && data.defaultPosPriceRp >= 0 && data.defaultPosPriceRp <= 100000000 &&
+             data.defaultDirectMaterialCostRp is int && data.defaultDirectMaterialCostRp >= 0 && data.defaultDirectMaterialCostRp <= 100000000 &&
+             isOptStr(data, 'linkedInventoryItemId', 80) &&
+             data.inventoryUsageQty is int && data.inventoryUsageQty >= 0 && data.inventoryUsageQty <= 100 &&
+             data.isAddon is bool &&
+             data.active is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidInventoryItem(data) {
+      return isWorkshop(data) &&
+             data.skuCode is string && data.skuCode.size() >= 2 && data.skuCode.size() <= 64 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.currentStock is int && data.currentStock >= 0 && data.currentStock <= 1000000 &&
+             data.reorderLevel is int && data.reorderLevel >= 0 && data.reorderLevel <= 100000 &&
+             data.reorderTargetQty is int && data.reorderTargetQty >= 0 && data.reorderTargetQty <= 100000 &&
+             data.unitCostRp is int && data.unitCostRp >= 0 && data.unitCostRp <= 100000000 &&
+             isOptStr(data, 'supplierName', 100) &&
+             isOptStr(data, 'notes', 300) &&
+             data.active is bool &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidInventoryMovement(data) {
+      return isWorkshop(data) &&
+             data.itemId is string && isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 100 &&
+             data.movementType in ['STOCK_IN', 'STOCK_OUT_ORDER', 'STOCK_OUT_MANUAL', 'REORDER_RESTOCK', 'ADJUSTMENT'] &&
+             data.quantityDelta is int && data.quantityDelta >= -100000 && data.quantityDelta <= 100000 && data.quantityDelta != 0 &&
+             data.stockBefore is int && data.stockBefore >= 0 && data.stockBefore <= 1000000 &&
+             data.stockAfter is int && data.stockAfter >= 0 && data.stockAfter <= 1000000 &&
+             data.unitCostRp is int && data.unitCostRp >= 0 && data.unitCostRp <= 100000000 &&
+             isOptStr(data, 'referenceOrderId', 128) &&
+             isOptStr(data, 'referenceOrderNumber', 40) &&
+             isOptStr(data, 'referenceShoeCode', 60) &&
+             isOptStr(data, 'notes', 300) &&
+             data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             isValidTs(data.createdAt);
+    }
+
     function isValidWhatsAppLog(data) {
       return isWorkshop(data) &&
              data.eventKey is string && data.eventKey.size() >= 2 && data.eventKey.size() <= 160 &&
@@ -765,7 +820,7 @@ service cloud.firestore {
                        incoming().createdByUid == existing().createdByUid &&
                        incoming().createdAt == existing().createdAt &&
                        canUpdateOrder(callerRole(), incoming().diff(existing()).affectedKeys());
-      allow delete: if false;
+      allow delete: if isManager() && isValidId(orderId) && isWorkshop(existing()) && (isOwner() || existing().archived == false);
     }
 
     function canUpdateShoe(role, changed) {
@@ -795,7 +850,7 @@ service cloud.firestore {
                        incoming().shoeCode == existing().shoeCode &&
                        incoming().createdAt == existing().createdAt &&
                        canUpdateShoe(callerRole(), incoming().diff(existing()).affectedKeys());
-      allow delete: if false;
+      allow delete: if isManager() && isValidId(shoeId) && isWorkshop(existing()) && (isOwner() || existing().archived == false);
     }
 
     function canUpdateWorkAssignment(role, changed) {
@@ -838,7 +893,7 @@ service cloud.firestore {
                        incoming().wageSnapshotRp == existing().wageSnapshotRp &&
                        incoming().createdAt == existing().createdAt &&
                        canUpdateWorkAssignment(callerRole(), incoming().diff(existing()).affectedKeys());
-      allow delete: if false;
+      allow delete: if isManager() && isValidId(assignmentId) && isWorkshop(existing()) && (isOwner() || existing().archived == false);
     }
 
     function canUpdateWorkPhoto(photoId) {
@@ -866,7 +921,7 @@ service cloud.firestore {
                        ]) &&
                        isValidWorkPhoto(incoming());
       allow update: if isSignedIn() && canUpdateWorkPhoto(photoId);
-      allow delete: if false;
+      allow delete: if isManager() && isValidId(photoId) && isWorkshop(existing()) && existing().photoType != 'PAYROLL_RECEIPT';
     }
 
     match /order_photos/{photoId} {
@@ -888,7 +943,7 @@ service cloud.firestore {
                        incoming().orderId == existing().orderId &&
                        canFinalizePhotoUpload(incoming().diff(existing()).affectedKeys()) &&
                        isValidOrderPhoto(incoming());
-      allow delete: if false;
+      allow delete: if isManager() && isValidId(photoId) && isWorkshop(existing());
     }
 
     match /qc_inspections/{inspectionId} {
@@ -898,7 +953,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'technicianId', 'technicianName', 'inspectorId', 'inspectorUid', 'inspectorName', 'result', 'createdAt']) &&
                        incoming().keys().hasOnly(['workshopId', 'assignmentId', 'shoeId', 'shoeCode', 'serviceName', 'stageName', 'technicianId', 'technicianName', 'inspectorId', 'inspectorUid', 'inspectorName', 'result', 'notes', 'rejectionReason', 'evidencePhotoId', 'createdAt']) &&
                        isValidQcInspection(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isManager() && isValidId(inspectionId) && isWorkshop(existing());
     }
 
     match /stage_progress_history/{historyId} {
@@ -908,7 +964,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['workshopId', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'assignmentId', 'stageCode', 'stageName', 'previousStatus', 'newStatus', 'actorUid', 'actorName', 'createdAt']) &&
                        incoming().keys().hasOnly(['workshopId', 'orderId', 'orderNumber', 'shoeId', 'shoeCode', 'assignmentId', 'stageCode', 'stageName', 'previousStatus', 'newStatus', 'actorUid', 'actorName', 'notes', 'whatsappEventKey', 'createdAt']) &&
                        isValidStageProgressHistory(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isManager() && isValidId(historyId) && isWorkshop(existing());
     }
 
     // =========================================================================
@@ -1094,7 +1151,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['workshopId', 'eventKey', 'orderId', 'orderNumber', 'templateKey', 'recipientPhone', 'messageBody', 'status', 'isResend', 'sentByUid', 'sentByName', 'createdAt']) &&
                        incoming().keys().hasOnly(['workshopId', 'eventKey', 'orderId', 'orderNumber', 'shoeId', 'stageCode', 'templateKey', 'recipientPhone', 'messageBody', 'attachmentPath', 'status', 'isResend', 'errorMessage', 'sentByUid', 'sentByName', 'createdAt']) &&
                        isValidWhatsAppLog(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isManager() && isValidId(logId) && isWorkshop(existing());
     }
 
     // =========================================================================
@@ -1151,6 +1209,53 @@ service cloud.firestore {
                        isValidOtherFinancialEntry(incoming());
       allow update: if false;
       allow delete: if isOwner() && isValidId(entryId) && isWorkshop(existing());
+    }
+
+    // =========================================================================
+    // 9. MASTER SERVICE CATALOG & WORKSHOP INVENTORY
+    // =========================================================================
+
+    match /service_catalog_items/{catalogCode} {
+      allow get: if isActiveMember() && isValidId(catalogCode) && isMissingOrWorkshop();
+      allow list: if isActiveMember() && isWorkshop(existing());
+      allow create: if isManager() && isValidId(catalogCode) &&
+                       incoming().keys().hasAll(['workshopId', 'catalogCode', 'displayName', 'groupName', 'financialCategory', 'workshopServiceCode', 'defaultPosPriceRp', 'defaultDirectMaterialCostRp', 'inventoryUsageQty', 'isAddon', 'active', 'sortOrder', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['workshopId', 'catalogCode', 'displayName', 'groupName', 'financialCategory', 'workshopServiceCode', 'defaultPosPriceRp', 'defaultDirectMaterialCostRp', 'linkedInventoryItemId', 'inventoryUsageQty', 'isAddon', 'active', 'sortOrder', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().catalogCode == catalogCode &&
+                       isValidServiceCatalogItem(incoming());
+      allow update: if isManager() && isValidId(catalogCode) &&
+                       isValidServiceCatalogItem(incoming()) &&
+                       incoming().workshopId == existing().workshopId &&
+                       incoming().catalogCode == existing().catalogCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'groupName', 'financialCategory', 'workshopServiceCode', 'defaultPosPriceRp', 'defaultDirectMaterialCostRp', 'linkedInventoryItemId', 'inventoryUsageQty', 'isAddon', 'active', 'sortOrder', 'updatedByUid', 'updatedAt']);
+      allow delete: if isOwner() && isValidId(catalogCode) && isWorkshop(existing());
+    }
+
+    match /inventory_items/{itemId} {
+      allow get: if isActiveMember() && isValidId(itemId) && isMissingOrWorkshop();
+      allow list: if isActiveMember() && isWorkshop(existing());
+      allow create: if isManager() && isValidId(itemId) &&
+                       incoming().keys().hasAll(['workshopId', 'skuCode', 'name', 'category', 'unit', 'currentStock', 'reorderLevel', 'reorderTargetQty', 'unitCostRp', 'active', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['workshopId', 'skuCode', 'name', 'category', 'unit', 'currentStock', 'reorderLevel', 'reorderTargetQty', 'unitCostRp', 'supplierName', 'notes', 'active', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidInventoryItem(incoming());
+      allow update: if isManager() && isValidId(itemId) &&
+                       isValidInventoryItem(incoming()) &&
+                       incoming().workshopId == existing().workshopId &&
+                       incoming().skuCode == existing().skuCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'unit', 'currentStock', 'reorderLevel', 'reorderTargetQty', 'unitCostRp', 'supplierName', 'notes', 'active', 'updatedByUid', 'updatedAt']);
+      allow delete: if isOwner() && isValidId(itemId) && isWorkshop(existing());
+    }
+
+    match /inventory_movements/{movementId} {
+      allow get: if isActiveMember() && isValidId(movementId) && isMissingOrWorkshop();
+      allow list: if isActiveMember() && isWorkshop(existing());
+      allow create: if isManager() && isValidId(movementId) &&
+                       incoming().keys().hasAll(['workshopId', 'itemId', 'itemName', 'movementType', 'quantityDelta', 'stockBefore', 'stockAfter', 'unitCostRp', 'actorUid', 'actorName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['workshopId', 'itemId', 'itemName', 'movementType', 'quantityDelta', 'stockBefore', 'stockAfter', 'unitCostRp', 'referenceOrderId', 'referenceOrderNumber', 'referenceShoeCode', 'notes', 'actorUid', 'actorName', 'createdAt']) &&
+                       isValidInventoryMovement(incoming());
+      allow update, delete: if false;
     }
   }
 }

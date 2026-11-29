@@ -85,6 +85,25 @@ object Formatters {
         return result
     }
 
+    fun toPeriodMonth(millis: Long): String {
+        if (millis <= 0L) return currentPeriodMonth()
+        val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
+        return sdf.format(Date(millis))
+    }
+
+    fun formatPeriodMonthLabel(periodMonth: String): String {
+        val parts = periodMonth.split("-")
+        if (parts.size != 2) return periodMonth
+        val year = parts[0].toIntOrNull() ?: return periodMonth
+        val month = parts[1].toIntOrNull() ?: return periodMonth
+        if (month !in 1..12) return periodMonth
+        val monthNames = arrayOf(
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+        )
+        return "${monthNames[month - 1]} $year"
+    }
+
     fun sha256Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
         return digest.take(12).joinToString("") { "%02x".format(it) }

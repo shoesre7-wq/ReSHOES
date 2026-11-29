@@ -603,6 +603,76 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["workshopId", "entryDateMillis", "entryType", "title", "amountRp", "createdByUid", "createdByName", "createdAt"]
+    },
+    "ServiceCatalogItem": {
+      "title": "ServiceCatalogItem",
+      "description": "Customizable master service catalog item with manual POS price, manual direct material cost (HPP), and optional linked inventory SKU.",
+      "type": "object",
+      "properties": {
+        "workshopId": { "type": "string", "enum": ["reshoes_main"] },
+        "catalogCode": { "type": "string" },
+        "displayName": { "type": "string" },
+        "groupName": { "type": "string" },
+        "financialCategory": { "type": "string" },
+        "workshopServiceCode": { "type": "string", "enum": ["REGLUE", "DEEP_CLEAN", "REPAINT", "UNYELLOWING", "SWAP_SOLE"] },
+        "defaultPosPriceRp": { "type": "integer" },
+        "defaultDirectMaterialCostRp": { "type": "integer" },
+        "linkedInventoryItemId": { "type": "string" },
+        "inventoryUsageQty": { "type": "integer" },
+        "isAddon": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workshopId", "catalogCode", "displayName", "groupName", "financialCategory", "workshopServiceCode", "defaultPosPriceRp", "defaultDirectMaterialCostRp", "inventoryUsageQty", "isAddon", "active", "sortOrder", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Workshop material inventory SKU (Custom Sole, Custom Kulit, Tali Sepatu, Strobel, Insole) with live stock and reorder thresholds.",
+      "type": "object",
+      "properties": {
+        "workshopId": { "type": "string", "enum": ["reshoes_main"] },
+        "skuCode": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "unit": { "type": "string" },
+        "currentStock": { "type": "integer" },
+        "reorderLevel": { "type": "integer" },
+        "reorderTargetQty": { "type": "integer" },
+        "unitCostRp": { "type": "integer" },
+        "supplierName": { "type": "string" },
+        "notes": { "type": "string" },
+        "active": { "type": "boolean" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workshopId", "skuCode", "name", "category", "unit", "currentStock", "reorderLevel", "reorderTargetQty", "unitCostRp", "active", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "InventoryMovement": {
+      "title": "InventoryMovement",
+      "description": "Immutable inventory ledger capturing manual stock-in, automatic order stock-out, manual stock-out, and reorder restocks.",
+      "type": "object",
+      "properties": {
+        "workshopId": { "type": "string", "enum": ["reshoes_main"] },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["STOCK_IN", "STOCK_OUT_ORDER", "STOCK_OUT_MANUAL", "REORDER_RESTOCK", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "integer" },
+        "stockBefore": { "type": "integer" },
+        "stockAfter": { "type": "integer" },
+        "unitCostRp": { "type": "integer" },
+        "referenceOrderId": { "type": "string" },
+        "referenceOrderNumber": { "type": "string" },
+        "referenceShoeCode": { "type": "string" },
+        "notes": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workshopId", "itemId", "itemName", "movementType", "quantityDelta", "stockBefore", "stockAfter", "unitCostRp", "actorUid", "actorName", "createdAt"]
     }
   },
   "firestore": {
@@ -705,6 +775,18 @@
     "/owner_other_financial_entries/{entryId}": {
       "schema": { "$ref": "#/entities/OwnerOtherFinancialEntry" },
       "description": "Strictly Owner-only non-operational income/expense/tax entries."
+    },
+    "/service_catalog_items/{catalogCode}": {
+      "schema": { "$ref": "#/entities/ServiceCatalogItem" },
+      "description": "Master service catalog items with manual pricing, direct material cost, and optional inventory link."
+    },
+    "/inventory_items/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Workshop inventory materials with stock level and reorder settings."
+    },
+    "/inventory_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/InventoryMovement" },
+      "description": "Immutable inventory movement audit ledger."
     }
   }
 }

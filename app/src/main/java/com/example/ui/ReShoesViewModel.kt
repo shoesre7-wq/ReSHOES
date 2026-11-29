@@ -11,7 +11,12 @@ import com.example.data.DryRunResetSummary
 import com.example.data.FinancialAdjustment
 import com.example.data.FinancialPeriodFilter
 import com.example.data.FinancialPeriodSnapshot
+import com.example.data.CatalogInventoryResolver
 import com.example.data.ImageStorageProvider
+import com.example.data.InventoryItem
+import com.example.data.InventoryMovement
+import com.example.data.InventoryMovementType
+import com.example.data.MasterServiceItem
 import com.example.data.NewShoeInput
 import com.example.data.OperatingExpense
 import com.example.data.OpexCategoryCode
@@ -56,10 +61,13 @@ import com.example.data.remote.CreatedOrderResult
 import com.example.data.remote.DrivePingResult
 import com.example.data.remote.FirebaseImageStorageManager
 import com.example.data.remote.FirestoreCentralRepository
+import com.example.data.remote.FirestoreInventoryAndCatalogWrites
 import com.example.data.remote.FirestoreManagementWrites
 import com.example.data.remote.FirestoreOperationalWrites
+import com.example.data.remote.FirestoreOrderMaintenance
 import com.example.data.remote.ImageUploadQueueState
 import com.example.data.remote.MutationIdempotencyGuard
+import com.example.data.remote.OrderDeletionResult
 import com.example.data.remote.OrderPhotoUploadTask
 import com.example.data.remote.OrderStatusChangeEvent
 import com.example.data.remote.OrderStatusSyncRepository
@@ -167,8 +175,23 @@ data class ReShoesUiState(
     val whatsAppTemplates: List<WhatsAppTemplate> = emptyList(),
     val whatsAppMessageLogs: List<WhatsAppMessageLog> = emptyList(),
     val stageProgressHistory: List<StageProgressHistory> = emptyList(),
-    val recentlyCreatedOrderNumber: String? = null
+    val recentlyCreatedOrderNumber: String? = null,
+    // Master Service Catalog (with manual material cost & inventory link) & Workshop Inventory
+    val cloudCatalogItems: List<MasterServiceItem> = emptyList(),
+    val cloudInventoryItems: List<InventoryItem> = emptyList(),
+    val inventoryMovements: List<InventoryMovement> = emptyList()
 ) {
+    val effectiveCatalogItems: List<MasterServiceItem>
+        get() = CatalogInventoryResolver.mergeCatalogItems(cloudCatalogItems)
+
+    val activeCatalogItems: List<MasterServiceItem>
+        get() = effectiveCatalogItems.filter { it.active }
+
+    val effectiveInventoryItems: List<InventoryItem>
+        get() = CatalogInventoryResolver.mergeInventoryItems(cloudInventoryItems)
+
+    val lowStockInventoryItems: List<InventoryItem>
+        get() = effectiveInventoryItems.filter { it.needsReorder }
     val currentUserId: String get() = loggedInAccount?.id ?: ""
     val currentUserName: String get() = loggedInAccount?.displayName ?: "ReShoes User"
     val currentUserEmail: String get() = activeMember?.email.orEmpty()
@@ -303,6 +326,8 @@ class ReShoesViewModel(
     private val posOpsRepo = PosOperationsRepository(repository)
     private val opsWrites = FirestoreOperationalWrites(cloudRepo)
     private val mgmtWrites = FirestoreManagementWrites(cloudRepo, financeRepo)
+    private val catalogInvWrites = FirestoreInventoryAndCatalogWrites(cloudRepo)
+    private val orderMaintenance = FirestoreOrderMaintenance(cloudRepo)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
     private val imageStorageManager = FirebaseImageStorageManager(
         context = appContext,
@@ -652,6 +677,16 @@ class ReShoesViewModel(
         observeFlow(posOpsRepo.observeStageProgressHistory()) { list ->
             _uiState.update { it.copy(stageProgressHistory = list) }
         }
+        val catalogInvDao = cloudRepo.localDb.inventoryAndCatalogDao()
+        observeFlow(catalogInvDao.observeCatalogItems()) { entities ->
+            _uiState.update { it.copy(cloudCatalogItems = entities.map { e -> e.toDomain() }) }
+        }
+        observeFlow(catalogInvDao.observeInventoryItems()) { entities ->
+            _uiState.update { it.copy(cloudInventoryItems = entities.map { e -> e.toDomain() }) }
+        }
+        observeFlow(catalogInvDao.observeInventoryMovements()) { entities ->
+            _uiState.update { it.copy(inventoryMovements = entities.map { e -> e.toDomain() }) }
+        }
     }
 
     private fun <T> observeFlow(source: Flow<T>, onValue: (T) -> Unit) {
@@ -814,12 +849,14 @@ class ReShoesViewModel(
                     onSuccess(orderNum)
                 }
                 val tasks = created?.uploadTasks.orEmpty()
-                if (tasks.isNotEmpty()) {
+                val invSummary = created?.inventoryDeductionSummary?.takeIf { it.isNotBlank() }
+                val baseMsg = if (tasks.isNotEmpty()) {
                     imageStorageManager.enqueueOrderPhotos(tasks)
-                    "Order POS $orderNum tersimpan di server! Mengunggah ${tasks.size} foto di latar belakang..."
+                    "Order POS $orderNum tersimpan! Mengunggah ${tasks.size} foto..."
                 } else {
                     "Order POS $orderNum tersimpan di database pusat!"
                 }
+                if (invSummary != null) "$baseMsg • Stok: $invSummary" else baseMsg
             }
         ) {
             opsWrites.createOrderWithShoes(
@@ -832,7 +869,8 @@ class ReShoesViewModel(
                 activeTemplates = _uiState.value.serviceTemplates,
                 billing = billing,
                 appContext = appContext ?: this.appContext,
-                initialPhotos = initialPhotos
+                initialPhotos = initialPhotos,
+                effectiveCatalogItems = _uiState.value.effectiveCatalogItems
             )
         }
     }
@@ -1381,6 +1419,71 @@ class ReShoesViewModel(
         }
     }
 
+    fun deleteOrder(
+        order: Order,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        val s = _uiState.value
+        var deletionResult: OrderDeletionResult? = null
+        launchCloudAction(
+            mutationKey = "delete_order_${order.id}",
+            successMsg = {
+                onSuccess()
+                val totalDocs = deletionResult?.totalDocumentsDeleted ?: 1
+                "Order ${order.orderNumber} berhasil dihapus ($totalDocs dokumen database dibersihkan)."
+            }
+        ) {
+            orderMaintenance.deleteSingleOrder(
+                actor = actor,
+                order = order,
+                cachedShoes = s.shoes,
+                cachedAssignments = s.assignments,
+                cachedOrderPhotos = s.orderPhotos,
+                cachedWorkPhotos = s.photos,
+                cachedQcInspections = s.qcInspections,
+                cachedStageHistory = s.stageProgressHistory,
+                cachedWhatsAppLogs = s.whatsAppMessageLogs
+            ).onSuccess { deletionResult = it }
+        }
+    }
+
+    fun resetMonthlyOrders(
+        periodMonth: String,
+        includeActiveOrders: Boolean,
+        resetOrderSequence: Boolean,
+        onSuccess: (OrderDeletionResult) -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        val s = _uiState.value
+        val monthLabel = Formatters.formatPeriodMonthLabel(periodMonth)
+        var deletionResult: OrderDeletionResult? = null
+        launchCloudAction(
+            mutationKey = "monthly_reset_$periodMonth",
+            successMsg = {
+                val res = deletionResult ?: OrderDeletionResult(0, 0, 0, 0, 0, 0, 0, 0, resetOrderSequence)
+                onSuccess(res)
+                val seqNote = if (res.sequenceReset) " Nomor urut direset ke ORD-0001." else ""
+                "Reset $monthLabel selesai: ${res.deletedOrders} order (${res.totalDocumentsDeleted} dokumen) dihapus.$seqNote"
+            }
+        ) {
+            orderMaintenance.resetMonthlyOrders(
+                actor = actor,
+                periodMonth = periodMonth,
+                includeActiveOrders = includeActiveOrders,
+                resetOrderSequence = resetOrderSequence,
+                cachedOrders = s.orders,
+                cachedShoes = s.shoes,
+                cachedAssignments = s.assignments,
+                cachedOrderPhotos = s.orderPhotos,
+                cachedWorkPhotos = s.photos,
+                cachedQcInspections = s.qcInspections,
+                cachedStageHistory = s.stageProgressHistory,
+                cachedWhatsAppLogs = s.whatsAppMessageLogs
+            ).onSuccess { deletionResult = it }
+        }
+    }
+
     // --- Owner Financial Intelligence Center Actions (Strictly Owner Only) ---
     fun setFinancialPeriodFilter(
         filter: FinancialPeriodFilter,
@@ -1556,6 +1659,119 @@ class ReShoesViewModel(
             aiFinancialAnalyst.streamExecutiveAnalysis(analytics).collect { aiState ->
                 _uiState.update { it.copy(aiNarrativeState = aiState) }
             }
+        }
+    }
+
+    // --- Master Service Catalog & Material Cost CRUD ---
+    fun saveCatalogItem(
+        item: MasterServiceItem,
+        isNew: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        var savedItem: MasterServiceItem? = null
+        launchCloudAction(
+            mutationKey = "save_catalog_${item.catalogCode.ifBlank { "new" }}",
+            successMsg = {
+                onSuccess()
+                val label = savedItem?.displayName ?: item.displayName
+                val matCost = Formatters.formatRupiah(savedItem?.defaultDirectMaterialCostRp ?: item.defaultDirectMaterialCostRp)
+                if (isNew) "Layanan '$label' ditambahkan (Biaya bahan $matCost)"
+                else "Katalog '$label' diperbarui (Biaya bahan $matCost)"
+            }
+        ) {
+            catalogInvWrites.saveCatalogItem(actor, item, isNew).onSuccess { savedItem = it }
+        }
+    }
+
+    fun deleteCatalogItem(
+        item: MasterServiceItem,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        launchCloudAction(
+            mutationKey = "del_catalog_${item.catalogCode}",
+            successMsg = {
+                onSuccess()
+                "Layanan '${item.displayName}' dihapus dari katalog"
+            }
+        ) {
+            catalogInvWrites.deleteCatalogItem(actor, item.catalogCode, item.displayName)
+        }
+    }
+
+    // --- Workshop Inventory & Reorder Management ---
+    fun saveInventoryItem(
+        item: InventoryItem,
+        isNew: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        var savedItem: InventoryItem? = null
+        launchCloudAction(
+            mutationKey = "save_inv_${item.id.ifBlank { "new" }}",
+            successMsg = {
+                onSuccess()
+                val label = savedItem?.name ?: item.name
+                if (isNew) "Barang inventory '$label' ditambahkan"
+                else "Pengaturan stok '$label' diperbarui"
+            }
+        ) {
+            catalogInvWrites.saveInventoryItem(actor, item, isNew).onSuccess { savedItem = it }
+        }
+    }
+
+    fun recordInventoryMovement(
+        item: InventoryItem,
+        movementType: InventoryMovementType,
+        quantity: Long,
+        unitCostRp: Long,
+        supplierName: String? = null,
+        notes: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        var updatedStock: Long? = null
+        launchCloudAction(
+            mutationKey = "inv_move_${item.id}_${movementType.name}",
+            successMsg = {
+                onSuccess()
+                val stockNow = updatedStock ?: item.currentStock
+                val verb = when (movementType) {
+                    InventoryMovementType.STOCK_IN -> "Stok masuk +$quantity"
+                    InventoryMovementType.REORDER_RESTOCK -> "Reorder restock +$quantity"
+                    InventoryMovementType.STOCK_OUT_MANUAL -> "Stok keluar -$quantity"
+                    InventoryMovementType.STOCK_OUT_ORDER -> "Pengurangan order -$quantity"
+                    InventoryMovementType.ADJUSTMENT -> "Penyesuaian stok"
+                }
+                "$verb untuk ${item.name} • Sisa: $stockNow ${item.unit}"
+            }
+        ) {
+            catalogInvWrites.recordStockMovement(
+                actor = actor,
+                item = item,
+                movementType = movementType,
+                quantity = quantity,
+                unitCostRp = unitCostRp,
+                supplierName = supplierName,
+                notes = notes
+            ).onSuccess { updatedStock = it.stockAfter }
+        }
+    }
+
+    fun deleteInventoryItem(
+        item: InventoryItem,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        launchCloudAction(
+            mutationKey = "del_inv_${item.id}",
+            successMsg = {
+                onSuccess()
+                "Item inventory '${item.name}' dihapus"
+            }
+        ) {
+            catalogInvWrites.deleteInventoryItem(actor, item)
         }
     }
 }

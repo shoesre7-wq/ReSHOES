@@ -110,73 +110,75 @@ data class MasterServiceItem(
     val workshopServiceCode: ServiceCode,
     val defaultPosPriceRp: Long,
     val defaultDirectMaterialCostRp: Long,
-    val isAddon: Boolean = false
+    val isAddon: Boolean = false,
+    val linkedInventoryItemId: String? = null,
+    val inventoryUsageQty: Int = if (linkedInventoryItemId != null) 1 else 0,
+    val active: Boolean = true,
+    val sortOrder: Int = 0
 )
 
 object ReShoesMasterCatalog {
+    val catalogGroupNames: List<String> = listOf(
+        "Deep Clean & Care",
+        "Reglue & Repair",
+        "Custom Sole & Kulit",
+        "Paket, Add-On & B2B"
+    )
+
     val items: List<MasterServiceItem> = listOf(
-        // A. Cleaning & Maintenance
-        MasterServiceItem("FAST_CLEAN", "Fast Clean", "Cleaning & Maintenance", FinancialCategory.BASIC_CLEANING, ServiceCode.DEEP_CLEAN, 45_000L, 6_000L),
-        MasterServiceItem("DEEP_CLEAN", "Deep Clean", "Cleaning & Maintenance", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 75_000L, 12_000L),
-        MasterServiceItem("KIDS_SHOES_CLEAN", "Kids Shoes Cleaning", "Cleaning & Maintenance", FinancialCategory.BASIC_CLEANING, ServiceCode.DEEP_CLEAN, 40_000L, 5_000L),
-        MasterServiceItem("WOMEN_HEELS_CLEAN", "Women Shoes / Heels Cleaning", "Cleaning & Maintenance", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 80_000L, 12_000L),
-        MasterServiceItem("SPORT_CLEAN", "Sport / Running Shoes Cleaning", "Cleaning & Maintenance", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 75_000L, 12_000L),
-        MasterServiceItem("BOOTS_CLEAN", "Boots / High-Top Cleaning", "Cleaning & Maintenance", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 95_000L, 16_000L),
-        MasterServiceItem("LUXURY_CLEAN", "Luxury / Designer Shoes Cleaning", "Cleaning & Maintenance", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 150_000L, 25_000L),
-        MasterServiceItem("SANDAL_CLEAN", "Sandal / Slides Cleaning", "Cleaning & Maintenance", FinancialCategory.BASIC_CLEANING, ServiceCode.DEEP_CLEAN, 35_000L, 5_000L),
-        MasterServiceItem("WHITE_SHOES_CLEAN", "White Shoes Special Cleaning", "Cleaning & Maintenance", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 85_000L, 15_000L),
-        // B. Material-Specific Care
-        MasterServiceItem("SUEDE_CARE", "Suede Treatment & Care", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 95_000L, 18_000L),
-        MasterServiceItem("NUBUCK_CARE", "Nubuck Treatment", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 95_000L, 18_000L),
-        MasterServiceItem("LEATHER_CARE", "Leather Care & Conditioning", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 100_000L, 20_000L),
-        MasterServiceItem("PATENT_LEATHER_CARE", "Patent Leather Care", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 105_000L, 20_000L),
-        MasterServiceItem("CANVAS_MESH_CARE", "Canvas / Mesh Deep Care", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 80_000L, 14_000L),
-        MasterServiceItem("KNIT_FLYKNIT_CARE", "Knit / Flyknit Delicate Care", "Material-Specific Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 85_000L, 14_000L),
-        // C. Whitening & Restoration
-        MasterServiceItem("UNYELLOWING_MIDSOLE", "Unyellowing Midsole / Outsole", "Whitening & Restoration", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.UNYELLOWING, 90_000L, 22_000L),
-        MasterServiceItem("ICY_SOLE_RESTORE", "Icy Sole Restoration", "Whitening & Restoration", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.UNYELLOWING, 120_000L, 30_000L),
-        MasterServiceItem("WHITENING_UPPER", "Whitening Upper", "Whitening & Restoration", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.UNYELLOWING, 95_000L, 20_000L),
-        MasterServiceItem("STAIN_REMOVAL", "Stain Removal Intensive", "Whitening & Restoration", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 70_000L, 15_000L),
-        MasterServiceItem("MOLD_ODOR_TREATMENT", "Mold & Odor Treatment", "Whitening & Restoration", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 75_000L, 16_000L),
-        // D. Recoloring & Repaint
-        MasterServiceItem("REPAINT_MIDSOLE", "Repaint Midsole", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 110_000L, 25_000L),
-        MasterServiceItem("REPAINT_UPPER_PARTIAL", "Repaint Upper Partial", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 130_000L, 30_000L),
-        MasterServiceItem("REPAINT_UPPER_FULL", "Repaint Upper Full", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 180_000L, 42_000L),
-        MasterServiceItem("RECOLOR_SUEDE", "Recolor Suede / Nubuck", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 175_000L, 40_000L),
-        MasterServiceItem("RECOLOR_LEATHER", "Recolor Leather", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 185_000L, 45_000L),
-        MasterServiceItem("TOUCHUP_COLOR", "Touch-Up Color", "Recoloring & Repaint", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 85_000L, 18_000L),
-        // E. Repair & Structural Services
-        MasterServiceItem("REGLUE_MINOR", "Reglue Minor", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 65_000L, 12_000L),
-        MasterServiceItem("REGLUE_FULL", "Reglue Full", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 125_000L, 26_000L),
-        MasterServiceItem("STITCHING_REPAIR", "Stitching / Jahit Sol", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 85_000L, 15_000L),
-        MasterServiceItem("SOLE_SWAP", "Sole Swap / Ganti Sol", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 280_000L, 95_000L),
-        MasterServiceItem("HEEL_PAD_REPAIR", "Heel Pad / Back Lining Repair", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 95_000L, 22_000L),
-        MasterServiceItem("TOEBOX_PATCH", "Toebox / Upper Patch Repair", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 110_000L, 25_000L),
-        MasterServiceItem("INSOLE_REPLACE", "Insole Replacement", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 60_000L, 18_000L),
-        MasterServiceItem("EYELET_LACE_REPAIR", "Eyelet / Lace Tip Repair", "Repair & Structural", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 50_000L, 10_000L),
-        // F. Custom & Specialty
-        MasterServiceItem("CUSTOM_PAINT_ART", "Custom Paint / Artwork", "Custom & Specialty", FinancialCategory.CUSTOM_ARTWORK, ServiceCode.REPAINT, 350_000L, 75_000L),
-        MasterServiceItem("CUSTOM_COLORWAY", "Custom Colorway", "Custom & Specialty", FinancialCategory.CUSTOM_ARTWORK, ServiceCode.REPAINT, 260_000L, 55_000L),
-        // G. Protection & Add-On
-        MasterServiceItem("WATER_REPELLENT", "Water Repellent Coating", "Protection & Add-On", FinancialCategory.ADDON_TREATMENTS, ServiceCode.DEEP_CLEAN, 45_000L, 10_000L, isAddon = true),
-        MasterServiceItem("ANTI_BACTERIAL", "Anti-Bacterial & Deodorizer", "Protection & Add-On", FinancialCategory.ADDON_TREATMENTS, ServiceCode.DEEP_CLEAN, 35_000L, 8_000L, isAddon = true),
-        MasterServiceItem("SOLE_PROTECTOR", "Sole Protector Installation", "Protection & Add-On", FinancialCategory.ADDON_TREATMENTS, ServiceCode.REGLUE, 120_000L, 40_000L, isAddon = true),
-        MasterServiceItem("CREASE_TREATMENT", "Crease Treatment / Uncreasing", "Protection & Add-On", FinancialCategory.ADDON_TREATMENTS, ServiceCode.DEEP_CLEAN, 55_000L, 8_000L, isAddon = true),
-        // H. Non-Shoe Care
-        MasterServiceItem("BAG_CLEAN_CARE", "Bag Cleaning & Care", "Non-Shoe Care", FinancialCategory.OTHER_OPERATIONAL_REVENUE, ServiceCode.DEEP_CLEAN, 125_000L, 22_000L),
-        MasterServiceItem("CAP_CLEANING", "Cap / Hat Cleaning", "Non-Shoe Care", FinancialCategory.OTHER_OPERATIONAL_REVENUE, ServiceCode.DEEP_CLEAN, 50_000L, 8_000L),
-        MasterServiceItem("WALLET_LEATHER_CARE", "Wallet / Small Leather Care", "Non-Shoe Care", FinancialCategory.OTHER_OPERATIONAL_REVENUE, ServiceCode.DEEP_CLEAN, 70_000L, 14_000L)
+        // 1. Deep Clean & Care
+        MasterServiceItem("DEEP_CLEAN_WARNA_REDUP", "Deep Clean - Sepatu Warna Redup", "Deep Clean & Care", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 65_000L, 10_000L, sortOrder = 1),
+        MasterServiceItem("DEEP_CLEAN_COLOURFUL", "Deep Clean - Colourful", "Deep Clean & Care", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 70_000L, 11_000L, sortOrder = 2),
+        MasterServiceItem("DEEP_CLEAN_WHITE_MESH", "Deep Clean - White Mesh", "Deep Clean & Care", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 80_000L, 14_000L, sortOrder = 3),
+        MasterServiceItem("DEEP_CLEAN_WHITE_CANVAS", "Deep Clean - White Canvas", "Deep Clean & Care", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 80_000L, 14_000L, sortOrder = 4),
+        MasterServiceItem("DEEP_CLEAN_WHITE_LEATHER", "Deep Clean - White Leather", "Deep Clean & Care", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 85_000L, 16_000L, sortOrder = 5),
+        MasterServiceItem("DEEP_CLEAN_BOOTS", "Deep Clean - Boots", "Deep Clean & Care", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 95_000L, 16_000L, sortOrder = 6),
+        MasterServiceItem("UNYELLOWING", "Unyellowing", "Deep Clean & Care", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.UNYELLOWING, 90_000L, 22_000L, sortOrder = 7),
+        MasterServiceItem("REPAINT", "Repaint", "Deep Clean & Care", FinancialCategory.RESTORATION_RECOLORING, ServiceCode.REPAINT, 150_000L, 35_000L, sortOrder = 8),
+
+        // 2. Reglue & Repair
+        MasterServiceItem("REGLUE_TOTAL", "Reglue Total", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 125_000L, 26_000L, sortOrder = 9),
+        MasterServiceItem("REGLUE_MINOR", "Reglue Minor", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 65_000L, 12_000L, sortOrder = 10),
+        MasterServiceItem("REGLUE_VULCANIZED", "Reglue Vulcanized", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 110_000L, 22_000L, sortOrder = 11),
+        MasterServiceItem("REGLUE_TAPAK", "Reglue Tapak", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 85_000L, 18_000L, sortOrder = 12),
+        MasterServiceItem("REGLUE_2_LAYER", "Reglue 2 Layer", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 100_000L, 20_000L, sortOrder = 13),
+        MasterServiceItem("REGLUE_3_LAYER", "Reglue 3 Layer", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 120_000L, 25_000L, sortOrder = 14),
+        MasterServiceItem("REGLUE_4_LAYER", "Reglue 4 Layer", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 145_000L, 32_000L, sortOrder = 15),
+        MasterServiceItem("REGLUE_TAPAK_SENDAL", "Reglue Tapak Sendal", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.REGLUE, 60_000L, 12_000L, sortOrder = 16),
+        MasterServiceItem("SWAP_SOLE", "Swap Sole", "Reglue & Repair", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 250_000L, 85_000L, sortOrder = 17),
+
+        // 3. Custom Sole & Kulit (Auto-linked to Inventory SKUs)
+        MasterServiceItem("CUSTOM_SOLE_MUCKBOOTS", "Custom Sole - Muckboots", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 320_000L, 130_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_MUCKBOOTS, inventoryUsageQty = 1, sortOrder = 18),
+        MasterServiceItem("CUSTOM_SOLE_VIBRAM", "Custom Sole - Vibram", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 450_000L, 210_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_VIBRAM, inventoryUsageQty = 1, sortOrder = 19),
+        MasterServiceItem("CUSTOM_SOLE_DREAMSTRIKE", "Custom Sole - Dreamstrike", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 340_000L, 145_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_DREAMSTRIKE, inventoryUsageQty = 1, sortOrder = 20),
+        MasterServiceItem("CUSTOM_SOLE_AMPLIFOAM", "Custom Sole - Amplifoam", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 310_000L, 125_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_AMPLIFOAM, inventoryUsageQty = 1, sortOrder = 21),
+        MasterServiceItem("CUSTOM_SOLE_ORTUSEIGHT", "Custom Sole - Ortuseight", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 280_000L, 110_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_ORTUSEIGHT, inventoryUsageQty = 1, sortOrder = 22),
+        MasterServiceItem("CUSTOM_SOLE_CLOUDFOAM", "Custom Sole - Cloudfoam", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 300_000L, 120_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_CLOUDFOAM, inventoryUsageQty = 1, sortOrder = 23),
+        MasterServiceItem("CUSTOM_SOLE_LOKAL", "Custom Sole - Lokal", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 220_000L, 80_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_SOLE_LOKAL, inventoryUsageQty = 1, sortOrder = 24),
+        MasterServiceItem("CUSTOM_TAPAK", "Custom Tapak", "Custom Sole & Kulit", FinancialCategory.REPAIR_STRUCTURAL, ServiceCode.SWAP_SOLE, 185_000L, 65_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_TAPAK, inventoryUsageQty = 1, sortOrder = 25),
+        MasterServiceItem("CUSTOM_KULIT_SAPI", "Custom Kulit - Sapi", "Custom Sole & Kulit", FinancialCategory.CUSTOM_ARTWORK, ServiceCode.REGLUE, 260_000L, 95_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_KULIT_SAPI, inventoryUsageQty = 1, sortOrder = 26),
+        MasterServiceItem("CUSTOM_KULIT_DOMBA", "Custom Kulit - Domba", "Custom Sole & Kulit", FinancialCategory.CUSTOM_ARTWORK, ServiceCode.REGLUE, 290_000L, 110_000L, linkedInventoryItemId = DefaultInventoryCatalog.INV_CUSTOM_KULIT_DOMBA, inventoryUsageQty = 1, sortOrder = 27),
+
+        // 4. Paket, Add-On & B2B
+        MasterServiceItem("PICKUP_DELIVERY", "Pickup and Delivery", "Paket, Add-On & B2B", FinancialCategory.PICKUP_DELIVERY_FEES, ServiceCode.DEEP_CLEAN, 25_000L, 0L, isAddon = true, sortOrder = 28),
+        MasterServiceItem("EXPRESS_SURCHARGE", "Express Surcharge", "Paket, Add-On & B2B", FinancialCategory.EXPRESS_PRIORITY_FEES, ServiceCode.DEEP_CLEAN, 35_000L, 0L, isAddon = true, sortOrder = 29),
+        MasterServiceItem("CLEANING_MEMBERSHIP_4X", "Cleaning Membership (4 kunjungan/bulan)", "Paket, Add-On & B2B", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 220_000L, 40_000L, sortOrder = 30),
+        MasterServiceItem("MULTI_PAIR_PACKAGE_3X", "Multi-Pair Package (3 pasang)", "Paket, Add-On & B2B", FinancialCategory.DEEP_CLEANING, ServiceCode.DEEP_CLEAN, 180_000L, 32_000L, sortOrder = 31),
+        MasterServiceItem("PERIODIC_MAINTENANCE", "Periodic Maintenance", "Paket, Add-On & B2B", FinancialCategory.SPECIALTY_MATERIAL_CARE, ServiceCode.DEEP_CLEAN, 95_000L, 18_000L, sortOrder = 32),
+        MasterServiceItem("B2B_SHOE_CARE", "B2B Shoe Care (kontrak)", "Paket, Add-On & B2B", FinancialCategory.OTHER_OPERATIONAL_REVENUE, ServiceCode.DEEP_CLEAN, 500_000L, 90_000L, sortOrder = 33),
+        MasterServiceItem("RESELLER_KEMITRAAN", "Reseller / Kemitraan Komunitas", "Paket, Add-On & B2B", FinancialCategory.OTHER_OPERATIONAL_REVENUE, ServiceCode.DEEP_CLEAN, 150_000L, 25_000L, sortOrder = 34),
+        MasterServiceItem("SALE_SHOE_CARE_KIT", "Sale of Shoe Care Product (Kit)", "Paket, Add-On & B2B", FinancialCategory.ADDON_TREATMENTS, ServiceCode.DEEP_CLEAN, 125_000L, 55_000L, isAddon = true, sortOrder = 35)
     )
 
     fun findByCode(code: String?): MasterServiceItem? =
-        items.firstOrNull { it.catalogCode == code }
+        if (code.isNullOrBlank()) null else items.firstOrNull { it.catalogCode == code }
 
     fun defaultForServiceCode(serviceCode: ServiceCode): MasterServiceItem = when (serviceCode) {
-        ServiceCode.DEEP_CLEAN -> findByCode("DEEP_CLEAN")!!
-        ServiceCode.REGLUE -> findByCode("REGLUE_FULL")!!
-        ServiceCode.REPAINT -> findByCode("REPAINT_UPPER_FULL")!!
-        ServiceCode.UNYELLOWING -> findByCode("UNYELLOWING_MIDSOLE")!!
-        ServiceCode.SWAP_SOLE -> findByCode("SOLE_SWAP")!!
+        ServiceCode.DEEP_CLEAN -> findByCode("DEEP_CLEAN_WARNA_REDUP") ?: items.first()
+        ServiceCode.REGLUE -> findByCode("REGLUE_TOTAL") ?: items.first()
+        ServiceCode.REPAINT -> findByCode("REPAINT") ?: items.first()
+        ServiceCode.UNYELLOWING -> findByCode("UNYELLOWING") ?: items.first()
+        ServiceCode.SWAP_SOLE -> findByCode("SWAP_SOLE") ?: items.first()
     }
 }
 

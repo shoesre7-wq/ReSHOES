@@ -544,4 +544,57 @@ object FirestoreDocumentMappers {
         createdByName = doc.str("createdByName"),
         createdAt = doc.tsMillis("createdAt")
     )
+
+    fun toServiceCatalogItem(doc: DocumentSnapshot): com.example.data.local.ServiceCatalogItemEntity =
+        com.example.data.local.ServiceCatalogItemEntity(
+            catalogCode = doc.str("catalogCode", doc.id),
+            displayName = doc.str("displayName"),
+            groupName = doc.str("groupName", "Deep Clean & Care"),
+            financialCategory = doc.str("financialCategory", "DEEP_CLEANING"),
+            workshopServiceCode = doc.str("workshopServiceCode", "DEEP_CLEAN"),
+            defaultPosPriceRp = doc.lng("defaultPosPriceRp", 0L),
+            defaultDirectMaterialCostRp = doc.lng("defaultDirectMaterialCostRp", 0L),
+            linkedInventoryItemId = doc.optStr("linkedInventoryItemId"),
+            inventoryUsageQty = doc.intVal("inventoryUsageQty", 0),
+            isAddon = doc.bool("isAddon", false),
+            active = doc.bool("active", true),
+            sortOrder = doc.intVal("sortOrder", 99),
+            updatedAt = doc.tsMillis("updatedAt")
+        )
+
+    fun toInventoryItem(doc: DocumentSnapshot): com.example.data.local.InventoryItemEntity =
+        com.example.data.local.InventoryItemEntity(
+            id = doc.id,
+            skuCode = doc.str("skuCode", doc.id),
+            name = doc.str("name"),
+            category = doc.str("category", "Custom Sole"),
+            unit = doc.str("unit", "pasang"),
+            currentStock = doc.lng("currentStock", 0L),
+            reorderLevel = doc.lng("reorderLevel", 2L),
+            reorderTargetQty = doc.lng("reorderTargetQty", 5L),
+            unitCostRp = doc.lng("unitCostRp", 0L),
+            supplierName = doc.optStr("supplierName"),
+            notes = doc.optStr("notes"),
+            active = doc.bool("active", true),
+            updatedAt = doc.tsMillis("updatedAt")
+        )
+
+    fun toInventoryMovement(doc: DocumentSnapshot): com.example.data.local.InventoryMovementEntity =
+        com.example.data.local.InventoryMovementEntity(
+            id = doc.id,
+            itemId = doc.str("itemId"),
+            itemName = doc.str("itemName"),
+            movementType = doc.str("movementType", "STOCK_IN"),
+            quantityDelta = doc.lng("quantityDelta", 0L),
+            stockBefore = doc.lng("stockBefore", 0L),
+            stockAfter = doc.lng("stockAfter", 0L),
+            unitCostRp = doc.lng("unitCostRp", 0L),
+            referenceOrderId = doc.optStr("referenceOrderId"),
+            referenceOrderNumber = doc.optStr("referenceOrderNumber"),
+            referenceShoeCode = doc.optStr("referenceShoeCode"),
+            notes = doc.optStr("notes"),
+            actorUid = doc.str("actorUid"),
+            actorName = doc.str("actorName"),
+            createdAt = doc.tsMillis("createdAt")
+        )
 }

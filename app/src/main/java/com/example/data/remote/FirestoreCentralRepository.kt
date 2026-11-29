@@ -564,6 +564,7 @@ class FirestoreCentralRepository(
         val dao = localDb.dao()
         val posDao = localDb.posOperationsDao()
         val ownerDao = localDb.ownerFinancialDao()
+        val invDao = localDb.inventoryAndCatalogDao()
 
         when (group) {
             SyncGroup.CORE -> {
@@ -623,6 +624,27 @@ class FirestoreCentralRepository(
                     mapper = { FirestoreDocumentMappers.toQcInspection(it) },
                     upsertChanged = { dao.upsertQcInspections(it) },
                     deleteRemovedIds = { dao.deleteQcInspectionsByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:service_catalog_items", "service_catalog_items", workshopQuery("service_catalog_items"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toServiceCatalogItem(it) },
+                    upsertChanged = { invDao.upsertCatalogItems(it) },
+                    deleteRemovedIds = { invDao.deleteCatalogItemsByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:inventory_items", "inventory_items", workshopQuery("inventory_items"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toInventoryItem(it) },
+                    upsertChanged = { invDao.upsertInventoryItems(it) },
+                    deleteRemovedIds = { invDao.deleteInventoryItemsByIds(it) }
+                )
+                attachIncremental(
+                    group, "core:inventory_movements", "inventory_movements", workshopQuery("inventory_movements"),
+                    activeUid, scope, onSyncUpdate,
+                    mapper = { FirestoreDocumentMappers.toInventoryMovement(it) },
+                    upsertChanged = { invDao.upsertInventoryMovements(it) },
+                    deleteRemovedIds = { invDao.deleteInventoryMovementsByIds(it) }
                 )
             }
 

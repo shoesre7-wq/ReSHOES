@@ -109,6 +109,7 @@ import com.example.ui.screens.CreateOrderDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.GoogleSignInScreen
+import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.MembershipGateScreen
 import com.example.ui.screens.OrderReceiptAndWhatsAppDialog
 import com.example.ui.screens.OrdersScreen
@@ -705,6 +706,8 @@ private fun AuthenticatedReShoesWorkspace(
                                     )
                                 },
                                 onRetryOrderPhoto = { photo -> viewModel.retryFailedOrderPhoto(photo) },
+                                onDeleteOrder = { order, onDone -> viewModel.deleteOrder(order, onDone) },
+                                onOpenMonthlyReset = { currentRoute = "archive" },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "pos_printer_whatsapp" -> PosPrinterWhatsAppScreen(
@@ -782,6 +785,25 @@ private fun AuthenticatedReShoesWorkspace(
                                 onCreateCustomTemplate = { name, desc, baseCode, stages, onDone ->
                                     viewModel.createCustomServiceTemplate(name, desc, baseCode, stages, onDone)
                                 },
+                                onSaveCatalogItem = { item, isNew, onDone ->
+                                    viewModel.saveCatalogItem(item, isNew, onDone)
+                                },
+                                onDeleteCatalogItem = { item, onDone ->
+                                    viewModel.deleteCatalogItem(item, onDone)
+                                },
+                                onBack = { currentRoute = "dashboard" }
+                            )
+                            "inventory" -> InventoryScreen(
+                                uiState = uiState,
+                                onSaveInventoryItem = { item, isNew, onDone ->
+                                    viewModel.saveInventoryItem(item, isNew, onDone)
+                                },
+                                onRecordStockMovement = { item, type, qty, unitCost, supplier, notes, onDone ->
+                                    viewModel.recordInventoryMovement(item, type, qty, unitCost, supplier, notes, onDone)
+                                },
+                                onDeleteInventoryItem = { item, onDone ->
+                                    viewModel.deleteInventoryItem(item, onDone)
+                                },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "technicians" -> TechniciansScreen(
@@ -802,6 +824,9 @@ private fun AuthenticatedReShoesWorkspace(
                                 onVerifyArchive = { viewModel.verifyArchiveBatch(it) },
                                 onApproveReset = { viewModel.approveArchiveReset(it) },
                                 onExecuteReset = { viewModel.executeArchiveReset(it) },
+                                onResetMonthlyOrders = { periodMonth, includeActive, resetSeq, onDone ->
+                                    viewModel.resetMonthlyOrders(periodMonth, includeActive, resetSeq, onDone)
+                                },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "audit_profile" -> AuditAndProfileScreen(
@@ -847,6 +872,8 @@ private fun AuthenticatedReShoesWorkspace(
         if (showCreateOrderDialog && uiState.isManager) {
             CreateOrderDialog(
                 serviceTemplates = uiState.serviceTemplates,
+                catalogItems = uiState.activeCatalogItems,
+                inventoryItems = uiState.effectiveInventoryItems,
                 isSubmitting = "create_order" in uiState.inFlightMutations,
                 onDismiss = {
                     if ("create_order" !in uiState.inFlightMutations) showCreateOrderDialog = false

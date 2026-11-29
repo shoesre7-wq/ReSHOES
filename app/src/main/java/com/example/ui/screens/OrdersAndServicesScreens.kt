@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -85,6 +86,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.data.CatalogInventoryResolver
+import com.example.data.DefaultInventoryCatalog
+import com.example.data.FinancialCategory
+import com.example.data.InventoryItem
+import com.example.data.MasterServiceItem
 import com.example.data.NewShoeInput
 import com.example.data.Order
 import com.example.data.OrderPaymentStatus
@@ -97,9 +103,9 @@ import com.example.data.ServiceCode
 import com.example.data.ServiceStageConfig
 import com.example.data.ServiceTemplate
 import com.example.data.Shoe
-import com.example.data.FinancialCategory
 import com.example.data.WhatsAppDeliveryStatus
 import com.example.ui.ReShoesUiState
+import com.example.ui.components.DestructiveButton
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GoldAccentButton
 import com.example.ui.components.PrimaryButton
@@ -141,6 +147,8 @@ fun OrdersScreen(
         toastMessage: String?
     ) -> Unit,
     onRetryOrderPhoto: (OrderPhoto) -> Unit = {},
+    onDeleteOrder: (Order, () -> Unit) -> Unit = { _, _ -> },
+    onOpenMonthlyReset: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -155,6 +163,7 @@ fun OrdersScreen(
     var paymentOrder by remember { mutableStateOf<Order?>(null) }
     var editingFinancialShoe by remember { mutableStateOf<Shoe?>(null) }
     var receiptDialogOrder by remember { mutableStateOf<Order?>(null) }
+    var orderToDelete by remember { mutableStateOf<Order?>(null) }
     var fullScreenPhotoPair by remember { mutableStateOf<Pair<OrderPhoto, String>?>(null) }
     var targetOrderShoeForAddPhoto by remember { mutableStateOf<Pair<Order, Shoe?>?>(null) }
 
@@ -269,17 +278,31 @@ fun OrdersScreen(
                         .testTag("orders_search_input")
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
-                    DarkFilterChip(
-                        selected = !showArchived,
-                        label = "Order Aktif (${uiState.activeOrders.size})",
-                        onClick = { showArchived = false }
-                    )
-                    DarkFilterChip(
-                        selected = showArchived,
-                        label = "Semua (${uiState.orders.size})",
-                        onClick = { showArchived = true }
-                    )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                    item(key = "filter_active") {
+                        DarkFilterChip(
+                            selected = !showArchived,
+                            label = "Order Aktif (${uiState.activeOrders.size})",
+                            onClick = { showArchived = false }
+                        )
+                    }
+                    item(key = "filter_all") {
+                        DarkFilterChip(
+                            selected = showArchived,
+                            label = "Semua (${uiState.orders.size})",
+                            onClick = { showArchived = true }
+                        )
+                    }
+                    if (uiState.isOwner) {
+                        item(key = "shortcut_monthly_reset") {
+                            DarkFilterChip(
+                                selected = false,
+                                label = "Reset Bulanan",
+                                onClick = onOpenMonthlyReset,
+                                modifier = Modifier.testTag("orders_open_monthly_reset_button")
+                            )
+                        }
+                    }
                 }
             }
             HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.DividerSubtle)
@@ -488,8 +511,18 @@ fun OrdersScreen(
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val canDeleteOrder = uiState.isManager && (uiState.isOwner || !order.archived)
+                                    if (canDeleteOrder) {
+                                        DestructiveButton(
+                                            text = "Hapus",
+                                            icon = Icons.Outlined.Delete,
+                                            onClick = { orderToDelete = order },
+                                            modifier = Modifier.testTag("order_delete_${order.orderNumber}")
+                                        )
+                                    }
                                     SecondaryButton(
                                         text = "Kwitansi & WA",
                                         icon = Icons.Outlined.Print,
@@ -686,6 +719,99 @@ fun OrdersScreen(
             onDismiss = { fullScreenPhotoPair = null }
         )
     }
+
+    orderToDelete?.let { ord ->
+        val linkedShoes = remember(uiState.shoes, ord.id) {
+            uiState.shoes.filter { it.orderId == ord.id }
+        }
+        val linkedShoeIds = remember(linkedShoes) { linkedShoes.map { it.id }.toSet() }
+        val linkedAssignmentsCount = remember(uiState.assignments, ord.id, linkedShoeIds) {
+            uiState.assignments.count { it.orderId == ord.id || it.shoeId in linkedShoeIds }
+        }
+        val linkedOrderPhotosCount = remember(uiState.orderPhotos, ord.id, linkedShoeIds) {
+            uiState.orderPhotos.count { it.orderId == ord.id || (it.shoeId != null && it.shoeId in linkedShoeIds) }
+        }
+        val isDeleting = uiState.inFlightMutations.contains("delete_order_${ord.id}")
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) orderToDelete = null },
+            containerColor = AppColors.ModalBackground,
+            shape = RoundedCornerShape(AppRadius.Modal),
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Warning,
+                    contentDescription = null,
+                    tint = AppColors.Error
+                )
+            },
+            title = {
+                Text(
+                    text = "Hapus Order ${ord.orderNumber}?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AppColors.TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Order atas nama ${ord.customerName} (${Formatters.formatRupiah(ord.totalBillRp)}) akan dihapus permanen dari database Firestore pada seluruh perangkat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextPrimary
+                    )
+                    Surface(
+                        color = AppColors.ErrorContainer,
+                        shape = RoundedCornerShape(AppRadius.Md),
+                        border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Data operasional yang ikut dibersihkan:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AppColors.Error,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "• 1 Order • ${linkedShoes.size} Sepatu • $linkedAssignmentsCount Tugas Kerja\n" +
+                                    "• $linkedOrderPhotosCount Foto Order serta riwayat QC, progres tahapan, & log WA terkait.",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = AppColors.Error
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Aman: Upah teknisi, payroll, OPEX, & jejak Audit Log permanen tetap tersimpan.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppColors.Success,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            confirmButton = {
+                DestructiveButton(
+                    text = if (isDeleting) "Menghapus..." else "Ya, Hapus",
+                    icon = Icons.Outlined.Delete,
+                    enabled = !isDeleting,
+                    onClick = {
+                        onDeleteOrder(ord) {
+                            orderToDelete = null
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_delete_order_button")
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = { orderToDelete = null }
+                ) {
+                    Text("Batal", color = AppColors.TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -844,11 +970,19 @@ private fun EditShoeFinancialsDialog(
 @Composable
 fun CreateOrderDialog(
     serviceTemplates: List<ServiceTemplate> = emptyList(),
+    catalogItems: List<MasterServiceItem> = ReShoesMasterCatalog.items,
+    inventoryItems: List<InventoryItem> = DefaultInventoryCatalog.items,
     isSubmitting: Boolean = false,
     onDismiss: () -> Unit,
     onCreateOrder: (String, String, String, Long, List<NewShoeInput>, PosOrderBillingInput, Context, List<PendingOrderPhoto>) -> Unit
 ) {
     val context = LocalContext.current
+    val effectiveCatalog = remember(catalogItems) {
+        catalogItems.filter { it.active }.ifEmpty { ReShoesMasterCatalog.items }
+    }
+    val inventoryById = remember(inventoryItems) {
+        inventoryItems.associateBy { it.id }
+    }
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
     var orderNotes by remember { mutableStateOf("") }
@@ -862,9 +996,9 @@ fun CreateOrderDialog(
     val customTemplates = remember(serviceTemplates) {
         serviceTemplates.filter { it.active && it.id.startsWith("tpl_custom_") }
     }
-    val catalogGroups = remember(customTemplates) {
+    val catalogGroups = remember(effectiveCatalog, customTemplates) {
         buildList {
-            addAll(ReShoesMasterCatalog.items.map { it.groupName }.distinct())
+            addAll(effectiveCatalog.map { it.groupName }.distinct())
             if (customTemplates.isNotEmpty()) add("Layanan Kustom")
             add("Input Manual")
         }
@@ -878,7 +1012,8 @@ fun CreateOrderDialog(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val shoes = remember {
-        val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.DEEP_CLEAN)
+        val defaultCatalog = effectiveCatalog.firstOrNull { it.workshopServiceCode == ServiceCode.DEEP_CLEAN }
+            ?: effectiveCatalog.first()
         mutableStateListOf(
             NewShoeInput(
                 brand = "",
@@ -891,7 +1026,9 @@ fun CreateOrderDialog(
                 catalogDisplayName = defaultCatalog.displayName,
                 financialCategory = defaultCatalog.financialCategory,
                 posPriceRp = defaultCatalog.defaultPosPriceRp,
-                directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp
+                directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp,
+                linkedInventoryItemId = defaultCatalog.linkedInventoryItemId,
+                inventoryUsageQty = defaultCatalog.inventoryUsageQty
             )
         )
     }
@@ -1071,7 +1208,8 @@ fun CreateOrderDialog(
                     }
                     TextButton(
                         onClick = {
-                            val defaultCatalog = ReShoesMasterCatalog.defaultForServiceCode(ServiceCode.REGLUE)
+                            val defaultCatalog = effectiveCatalog.firstOrNull { it.workshopServiceCode == ServiceCode.REGLUE }
+                                ?: effectiveCatalog.first()
                             shoes.add(
                                 NewShoeInput(
                                     brand = "",
@@ -1084,7 +1222,9 @@ fun CreateOrderDialog(
                                     catalogDisplayName = defaultCatalog.displayName,
                                     financialCategory = defaultCatalog.financialCategory,
                                     posPriceRp = defaultCatalog.defaultPosPriceRp,
-                                    directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp
+                                    directMaterialCostRp = defaultCatalog.defaultDirectMaterialCostRp,
+                                    linkedInventoryItemId = defaultCatalog.linkedInventoryItemId,
+                                    inventoryUsageQty = defaultCatalog.inventoryUsageQty
                                 )
                             )
                         },
@@ -1112,8 +1252,8 @@ fun CreateOrderDialog(
                     }
                 }
 
-                val filteredCatalog = remember(selectedCatalogGroup) {
-                    ReShoesMasterCatalog.items.filter { it.groupName == selectedCatalogGroup }
+                val filteredCatalog = remember(selectedCatalogGroup, effectiveCatalog) {
+                    effectiveCatalog.filter { it.groupName == selectedCatalogGroup }
                 }
 
                 shoes.forEachIndexed { idx, item ->
@@ -1219,18 +1359,23 @@ fun CreateOrderDialog(
                                     label = if (isManualService) "Mode Manual Aktif" else "+ Input Manual",
                                     onClick = {
                                         if (isManualService) {
-                                            val fallback = ReShoesMasterCatalog.defaultForServiceCode(item.serviceCode)
+                                            val fallback = effectiveCatalog.firstOrNull { it.workshopServiceCode == item.serviceCode }
+                                                ?: ReShoesMasterCatalog.defaultForServiceCode(item.serviceCode)
                                             shoes[idx] = item.copy(
                                                 serviceCatalogCode = fallback.catalogCode,
                                                 catalogDisplayName = fallback.displayName,
                                                 financialCategory = fallback.financialCategory,
                                                 posPriceRp = fallback.defaultPosPriceRp,
-                                                directMaterialCostRp = fallback.defaultDirectMaterialCostRp
+                                                directMaterialCostRp = fallback.defaultDirectMaterialCostRp,
+                                                linkedInventoryItemId = fallback.linkedInventoryItemId,
+                                                inventoryUsageQty = fallback.inventoryUsageQty
                                             )
                                         } else {
                                             shoes[idx] = item.copy(
                                                 serviceCatalogCode = "MANUAL_${idx + 1}",
-                                                catalogDisplayName = ""
+                                                catalogDisplayName = "",
+                                                linkedInventoryItemId = null,
+                                                inventoryUsageQty = 1
                                             )
                                         }
                                         validationError = null
@@ -1257,7 +1402,9 @@ fun CreateOrderDialog(
                                                         catalogDisplayName = tpl.name,
                                                         financialCategory = fallbackCat,
                                                         posPriceRp = defaultPrice,
-                                                        directMaterialCostRp = 10_000L
+                                                        directMaterialCostRp = 10_000L,
+                                                        linkedInventoryItemId = null,
+                                                        inventoryUsageQty = 1
                                                     )
                                                     validationError = null
                                                 }
@@ -1266,7 +1413,7 @@ fun CreateOrderDialog(
                                     }
                                 } else {
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(filteredCatalog) { cat ->
+                                        items(filteredCatalog, key = { it.catalogCode }) { cat ->
                                             DarkFilterChip(
                                                 selected = item.serviceCatalogCode == cat.catalogCode,
                                                 label = "${cat.displayName} (${cat.defaultPosPriceRp / 1000}rb)",
@@ -1277,7 +1424,9 @@ fun CreateOrderDialog(
                                                         catalogDisplayName = cat.displayName,
                                                         financialCategory = cat.financialCategory,
                                                         posPriceRp = cat.defaultPosPriceRp,
-                                                        directMaterialCostRp = cat.defaultDirectMaterialCostRp
+                                                        directMaterialCostRp = cat.defaultDirectMaterialCostRp,
+                                                        linkedInventoryItemId = cat.linkedInventoryItemId,
+                                                        inventoryUsageQty = cat.inventoryUsageQty
                                                     )
                                                     validationError = null
                                                 }
@@ -1376,6 +1525,59 @@ fun CreateOrderDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AppColors.TextMuted
                             )
+                            // Live Inventory Stock-Out Indicator & Optional Override Selector
+                            val resolvedInvId = CatalogInventoryResolver.resolveInventoryItemIdForShoe(item, effectiveCatalog)
+                            val linkedInv = resolvedInvId?.let { inventoryById[it] }
+                            if (linkedInv != null) {
+                                Surface(
+                                    color = if (linkedInv.isOutOfStock) AppColors.ErrorContainer else if (linkedInv.needsReorder) AppColors.WarningContainer else AppColors.PrimaryTint,
+                                    shape = RoundedCornerShape(AppRadius.Md),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (linkedInv.isOutOfStock) AppColors.Error.copy(alpha = 0.45f)
+                                        else if (linkedInv.needsReorder) AppColors.Warning.copy(alpha = 0.45f)
+                                        else AppColors.Primary.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Stok otomatis berkurang: ${linkedInv.name} (-${item.inventoryUsageQty.coerceAtLeast(1)} • Tersedia ${linkedInv.currentStock} ${linkedInv.unit})" +
+                                            if (linkedInv.isOutOfStock) " [HABIS - Reorder!]" else if (linkedInv.needsReorder) " [Stok Menipis]" else "",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = if (linkedInv.isOutOfStock) AppColors.Error else if (linkedInv.needsReorder) AppColors.Warning else AppColors.PrimaryHover,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Potong Bahan Inventory (Opsional / Otomatis)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppColors.TextSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    DarkFilterChip(
+                                        selected = resolvedInvId == null,
+                                        label = "Tanpa Stok",
+                                        onClick = {
+                                            shoes[idx] = item.copy(linkedInventoryItemId = null)
+                                        }
+                                    )
+                                }
+                                items(inventoryItems, key = { it.id }) { inv ->
+                                    DarkFilterChip(
+                                        selected = resolvedInvId == inv.id,
+                                        label = "${inv.name} (${inv.currentStock})",
+                                        onClick = {
+                                            shoes[idx] = item.copy(
+                                                linkedInventoryItemId = inv.id,
+                                                inventoryUsageQty = 1,
+                                                directMaterialCostRp = if (item.directMaterialCostRp <= 0L && inv.unitCostRp > 0L) inv.unitCostRp else item.directMaterialCostRp
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                             OutlinedTextField(
                                 value = item.initialConditionNotes,
                                 onValueChange = { v -> shoes[idx] = item.copy(initialConditionNotes = v) },
@@ -1776,13 +1978,18 @@ fun ServicesScreen(
     uiState: ReShoesUiState,
     onSaveTemplate: (ServiceTemplate, String, String, List<ServiceStageConfig>, () -> Unit) -> Unit,
     onCreateCustomTemplate: (String, String, ServiceCode, List<ServiceStageConfig>, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onSaveCatalogItem: (MasterServiceItem, Boolean, () -> Unit) -> Unit = { _, _, _ -> },
+    onDeleteCatalogItem: (MasterServiceItem, () -> Unit) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Katalog & Biaya Bahan, 1 = Template Tahapan Workshop
     var editingTemplate by remember { mutableStateOf<ServiceTemplate?>(null) }
     var showCreateCustomDialog by remember { mutableStateOf(false) }
+    var editingCatalogItem by remember { mutableStateOf<MasterServiceItem?>(null) }
+    var showCreateCatalogDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -1790,15 +1997,18 @@ fun ServicesScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = "Master Layanan & Tarif",
-            subtitle = "Kelola layanan bawaan & tambah layanan manual",
+            title = "Master Layanan & Biaya Bahan",
+            subtitle = "${uiState.effectiveCatalogItems.size} katalog POS • ${uiState.serviceTemplates.size} alur tahapan",
             onBack = onBack,
             trailing = {
                 if (uiState.isManager) {
                     GoldAccentButton(
                         text = "Tambah",
                         icon = Icons.Outlined.Add,
-                        onClick = { showCreateCustomDialog = true },
+                        onClick = {
+                            if (selectedTab == 0) showCreateCatalogDialog = true
+                            else showCreateCustomDialog = true
+                        },
                         modifier = Modifier.testTag("add_custom_service_button")
                     )
                 }
@@ -1806,20 +2016,49 @@ fun ServicesScreen(
             modifier = Modifier.testTag("services_back_button")
         )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.Md, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (uiState.serviceTemplates.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "Master Layanan Belum Termuat",
-                        subtitle = "Sedang memuat template Reglue, Deep Clean, Repaint, Unyellowing, dan Swap Sole.",
-                        icon = Icons.Outlined.Layers
-                    )
-                }
-            } else {
+            DarkFilterChip(
+                selected = selectedTab == 0,
+                label = "Katalog & Biaya Bahan (${uiState.effectiveCatalogItems.size})",
+                onClick = { selectedTab = 0 },
+                modifier = Modifier.testTag("services_tab_catalog")
+            )
+            DarkFilterChip(
+                selected = selectedTab == 1,
+                label = "Template Tahapan (${uiState.serviceTemplates.size})",
+                onClick = { selectedTab = 1 },
+                modifier = Modifier.testTag("services_tab_templates")
+            )
+        }
+
+        if (selectedTab == 0) {
+            MasterCatalogTabContent(
+                uiState = uiState,
+                onEditItem = { item -> editingCatalogItem = item },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(AppSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+            ) {
+                if (uiState.serviceTemplates.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            title = "Master Layanan Belum Termuat",
+                            subtitle = "Sedang memuat template Reglue, Deep Clean, Repaint, Unyellowing, dan Swap Sole.",
+                            icon = Icons.Outlined.Layers
+                        )
+                    }
+                } else {
                 items(uiState.serviceTemplates, key = { it.id }) { tpl ->
                     val stages = remember(tpl.stageConfigs) { tpl.parsedStages() }
                     val totalTariff = stages.filter { it.active }.sumOf { it.tariffRp }
@@ -1938,6 +2177,46 @@ fun ServicesScreen(
                 }
             }
         }
+    }
+    }
+
+    if (showCreateCatalogDialog) {
+        EditCatalogItemDialog(
+            item = null,
+            isNew = true,
+            isOwner = uiState.isOwner,
+            existingGroups = uiState.effectiveCatalogItems.map { it.groupName }.distinct(),
+            inventoryItems = uiState.effectiveInventoryItems,
+            onDismiss = { showCreateCatalogDialog = false },
+            onSave = { newItem ->
+                onSaveCatalogItem(newItem, true) {
+                    showCreateCatalogDialog = false
+                }
+            }
+        )
+    }
+
+    editingCatalogItem?.let { current ->
+        EditCatalogItemDialog(
+            item = current,
+            isNew = false,
+            isOwner = uiState.isOwner,
+            existingGroups = uiState.effectiveCatalogItems.map { it.groupName }.distinct(),
+            inventoryItems = uiState.effectiveInventoryItems,
+            onDismiss = { editingCatalogItem = null },
+            onSave = { updated ->
+                onSaveCatalogItem(updated, false) {
+                    editingCatalogItem = null
+                }
+            },
+            onDelete = if (uiState.isOwner) {
+                { target ->
+                    onDeleteCatalogItem(target) {
+                        editingCatalogItem = null
+                    }
+                }
+            } else null
+        )
     }
 
     editingTemplate?.let { tpl ->

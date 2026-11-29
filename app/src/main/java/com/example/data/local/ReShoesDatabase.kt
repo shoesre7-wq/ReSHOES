@@ -302,15 +302,19 @@ interface ReShoesDao {
         PrinterReceiptSettingsEntity::class,
         WhatsAppTemplateEntity::class,
         WhatsAppMessageLogEntity::class,
-        StageProgressHistoryEntity::class
+        StageProgressHistoryEntity::class,
+        ServiceCatalogItemEntity::class,
+        InventoryItemEntity::class,
+        InventoryMovementEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
     abstract fun dao(): ReShoesDao
     abstract fun ownerFinancialDao(): OwnerFinancialDao
     abstract fun posOperationsDao(): PosOperationsDao
+    abstract fun inventoryAndCatalogDao(): InventoryAndCatalogDao
 
     companion object {
         @Volatile
@@ -606,6 +610,78 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS service_catalog_items (
+                        catalogCode TEXT NOT NULL PRIMARY KEY,
+                        displayName TEXT NOT NULL,
+                        groupName TEXT NOT NULL,
+                        financialCategory TEXT NOT NULL,
+                        workshopServiceCode TEXT NOT NULL,
+                        defaultPosPriceRp INTEGER NOT NULL,
+                        defaultDirectMaterialCostRp INTEGER NOT NULL,
+                        linkedInventoryItemId TEXT,
+                        inventoryUsageQty INTEGER NOT NULL,
+                        isAddon INTEGER NOT NULL,
+                        active INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_service_catalog_items_groupName ON service_catalog_items(groupName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_service_catalog_items_active ON service_catalog_items(active)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS inventory_items (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        skuCode TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        unit TEXT NOT NULL,
+                        currentStock INTEGER NOT NULL,
+                        reorderLevel INTEGER NOT NULL,
+                        reorderTargetQty INTEGER NOT NULL,
+                        unitCostRp INTEGER NOT NULL,
+                        supplierName TEXT,
+                        notes TEXT,
+                        active INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_inventory_items_category ON inventory_items(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_inventory_items_active ON inventory_items(active)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS inventory_movements (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        itemId TEXT NOT NULL,
+                        itemName TEXT NOT NULL,
+                        movementType TEXT NOT NULL,
+                        quantityDelta INTEGER NOT NULL,
+                        stockBefore INTEGER NOT NULL,
+                        stockAfter INTEGER NOT NULL,
+                        unitCostRp INTEGER NOT NULL,
+                        referenceOrderId TEXT,
+                        referenceOrderNumber TEXT,
+                        referenceShoeCode TEXT,
+                        notes TEXT,
+                        actorUid TEXT NOT NULL,
+                        actorName TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_inventory_movements_itemId ON inventory_movements(itemId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_inventory_movements_createdAt ON inventory_movements(createdAt)")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -613,7 +689,7 @@ abstract class ReShoesDatabase : RoomDatabase() {
                     ReShoesDatabase::class.java,
                     "reshoes_technician_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

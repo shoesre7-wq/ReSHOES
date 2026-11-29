@@ -69,6 +69,7 @@ import com.example.data.ImageStorageProvider
 import com.example.data.PinAccount
 import com.example.data.remote.DrivePingResult
 import com.example.data.remote.GoogleDrivePathPolicy
+import com.example.data.remote.OrderDeletionResult
 import com.example.data.ReportType
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.DestructiveButton
@@ -97,6 +98,7 @@ fun ArchiveScreen(
     onVerifyArchive: (ArchiveBatch) -> Unit,
     onApproveReset: (ArchiveBatch) -> Unit,
     onExecuteReset: (ArchiveBatch) -> Unit,
+    onResetMonthlyOrders: (String, Boolean, Boolean, (OrderDeletionResult) -> Unit) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -114,8 +116,8 @@ fun ArchiveScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = "Arsip 2-Bulanan & Reset",
-            subtitle = "Arsipkan data operasional tanpa menghapus keuangan & audit",
+            title = "Reset Bulanan & Arsip Data",
+            subtitle = "Bersihkan data orderan per bulan agar database tetap ringan",
             onBack = onBack,
             modifier = Modifier.testTag("archive_back_button")
         )
@@ -125,6 +127,13 @@ fun ArchiveScreen(
             contentPadding = PaddingValues(AppSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
         ) {
+            item(key = "monthly_order_reset_card") {
+                MonthlyOrderResetCard(
+                    uiState = uiState,
+                    onResetMonthlyOrders = onResetMonthlyOrders
+                )
+            }
+
             item {
                 ReShoesCard(
                     containerColor = AppColors.PrimaryTint,

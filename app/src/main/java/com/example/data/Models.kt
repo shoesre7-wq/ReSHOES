@@ -457,7 +457,9 @@ data class NewShoeInput(
     val catalogDisplayName: String = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).displayName,
     val financialCategory: FinancialCategory = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).financialCategory,
     val posPriceRp: Long = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).defaultPosPriceRp,
-    val directMaterialCostRp: Long = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).defaultDirectMaterialCostRp
+    val directMaterialCostRp: Long = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).defaultDirectMaterialCostRp,
+    val linkedInventoryItemId: String? = ReShoesMasterCatalog.defaultForServiceCode(serviceCode).linkedInventoryItemId,
+    val inventoryUsageQty: Int = if (linkedInventoryItemId != null) 1 else 0
 )
 
 data class PosOrderBillingInput(
