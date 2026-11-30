@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.AttachMoney
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,6 +83,7 @@ fun FinanceScreen(
     onAdvancePayrollStatus: (Payroll, PayrollStatus) -> Unit,
     onAddAdjustment: (Payroll, Long, String) -> Unit,
     onRecordPayment: (Payroll, Long, String, String, PreparedWorkPhoto?) -> Unit,
+    onOpenPayrollSummary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -117,7 +119,34 @@ fun FinanceScreen(
     ) {
         ReShoesTopBar(
             title = if (uiState.isTechnician) "Pendapatan & Slip Saya" else "Pendapatan & Payroll",
-            subtitle = "Stage-Based Piece Rate • Upah diakui setelah QC disetujui"
+            subtitle = "Stage-Based Piece Rate • Upah diakui setelah QC disetujui",
+            trailing = {
+                Surface(
+                    onClick = onOpenPayrollSummary,
+                    color = AppColors.BrandGold,
+                    shape = RoundedCornerShape(AppRadius.Md),
+                    modifier = Modifier.testTag("open_payroll_summary_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Outlined.TableChart,
+                            contentDescription = "Buka Tabel Ringkasan Payroll",
+                            tint = AppColors.DeepNavy,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Tabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppColors.DeepNavy,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         )
         Column(
             modifier = Modifier
@@ -140,6 +169,13 @@ fun FinanceScreen(
                         selected = activeTab == "PAYROLL",
                         label = "Payroll Bulanan (${monthPayrolls.size})",
                         onClick = { activeTab = "PAYROLL" }
+                    )
+                }
+                item {
+                    DarkFilterChip(
+                        selected = false,
+                        label = "Ringkasan Tabel Payroll",
+                        onClick = onOpenPayrollSummary
                     )
                 }
             }

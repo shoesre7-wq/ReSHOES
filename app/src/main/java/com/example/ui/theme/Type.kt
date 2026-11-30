@@ -8,108 +8,136 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val InterFontFamily = FontFamily(
-    Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold),
-    Font(R.font.inter, FontWeight.Bold)
+/**
+ * Bespoke Atelier Typography Pairing:
+ * - Space Grotesk: Sharp, technical editorial display headings & section titles
+ * - Plus Jakarta Sans: Refined, warm geometric body & UI controls
+ * - JetBrains Mono: Precision tabular figures for order codes, Rupiah amounts & stock counters
+ */
+val DisplayFontFamily = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.Normal),
+    Font(R.font.space_grotesk, FontWeight.Medium),
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold)
+)
+
+val BodyFontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+)
+
+val MonoFontFamily = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Normal),
+    Font(R.font.jetbrains_mono, FontWeight.Medium),
+    Font(R.font.jetbrains_mono, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono, FontWeight.Bold)
+)
+
+// Backward-compatible alias
+val InterFontFamily: FontFamily = BodyFontFamily
+
+/**
+ * Enforce crisp tabular monospace figures for KPIs, currency amounts, timers, and order codes
+ * so columns stay aligned and carry a precision workshop instrument feel.
+ */
+fun TextStyle.tabular(): TextStyle = copy(
+    fontFamily = MonoFontFamily,
+    fontFeatureSettings = "tnum",
+    letterSpacing = (-0.3).sp
 )
 
 /**
- * Enforce tabular figures ("tnum") for numeric KPIs, currency amounts, timers, and codes
- * so columns stay visually aligned without horizontal jitter.
+ * Editorial uppercase micro-kicker style for subtle ledger headers and labels.
  */
-fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
+fun TextStyle.kicker(): TextStyle = copy(
+    fontFamily = DisplayFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = 0.8.sp
+)
 
-/**
- * ReShoes Standardized Compact Typography Scale (Inter):
- * - Page title:     20-24sp (displayLarge 24sp, headlineLarge 22sp, headlineMedium 20sp)
- * - Section title:  15-17sp (headlineSmall 17sp, titleLarge 16sp)
- * - Card title:     13-15sp (titleMedium 14sp, titleSmall 13sp)
- * - Body text:      13-14sp (bodyLarge 14sp, bodyMedium 13sp)
- * - Table / Form:   12-13sp (labelLarge 13sp, labelMedium 12sp)
- * - Secondary/Cap:  11-12sp (bodySmall 12sp, labelSmall 11sp)
- */
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.5).sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.25).sp
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
+        letterSpacing = (-0.4).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp
+        letterSpacing = (-0.3).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.15).sp
+        letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 21.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.15).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 19.sp
+        lineHeight = 19.sp,
+        letterSpacing = (-0.05).sp
     ),
     titleSmall = TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = BodyFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp

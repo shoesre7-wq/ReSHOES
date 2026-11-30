@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.HorizontalDivider
@@ -471,6 +472,13 @@ fun DashboardScreen(
                             icon = Icons.Outlined.Print,
                             modifier = Modifier.weight(1f).testTag("hub_printer_whatsapp"),
                             onClick = { onNavigateRoute("pos_printer_whatsapp") }
+                        )
+                        QuickModuleTile(
+                            title = "Tabel Payroll",
+                            subtitle = "Ringkasan bulanan",
+                            icon = Icons.Outlined.TableChart,
+                            modifier = Modifier.weight(1f).testTag("hub_payroll_summary"),
+                            onClick = { onNavigateRoute("payroll_summary") }
                         )
                     }
                 }

@@ -1,42 +1,85 @@
 package com.example.ui.theme
 
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
-private val ReShoesLightColorScheme = lightColorScheme(
-    primary = AppColors.Primary,
-    onPrimary = AppColors.TextInverted,
-    primaryContainer = AppColors.PrimaryTint,
-    onPrimaryContainer = AppColors.DeepNavy,
-    secondary = AppColors.BrandGold,
-    onSecondary = AppColors.DeepNavy,
-    secondaryContainer = AppColors.GoldContainer,
-    onSecondaryContainer = AppColors.DeepNavy,
-    tertiary = AppColors.Info,
-    onTertiary = AppColors.TextInverted,
-    tertiaryContainer = AppColors.InfoContainer,
-    onTertiaryContainer = AppColors.Info,
-    background = AppColors.Background,
-    onBackground = AppColors.TextPrimary,
-    surface = AppColors.SurfacePrimary,
-    onSurface = AppColors.TextPrimary,
-    surfaceVariant = AppColors.SurfaceSecondary,
-    onSurfaceVariant = AppColors.TextSecondary,
-    surfaceContainerLowest = AppColors.SurfacePrimary,
-    surfaceContainerLow = AppColors.SurfacePrimary,
-    surfaceContainer = AppColors.SurfaceSecondary,
-    surfaceContainerHigh = AppColors.SurfaceElevated,
-    surfaceContainerHighest = AppColors.ModalBackground,
-    outline = AppColors.BorderStrong,
-    outlineVariant = AppColors.BorderDefault,
-    error = AppColors.Error,
-    onError = AppColors.TextInverted,
-    errorContainer = AppColors.ErrorContainer,
-    onErrorContainer = AppColors.Error
-)
+private fun ReShoesColorPalette.toMaterialColorScheme(): ColorScheme =
+    if (isDark) {
+        darkColorScheme(
+            primary = primary,
+            onPrimary = textInverted,
+            primaryContainer = primaryTint,
+            onPrimaryContainer = primaryHover,
+            secondary = brandGold,
+            onSecondary = onGold,
+            secondaryContainer = goldContainer,
+            onSecondaryContainer = brandGold,
+            tertiary = info,
+            onTertiary = textInverted,
+            tertiaryContainer = infoContainer,
+            onTertiaryContainer = info,
+            background = background,
+            onBackground = textPrimary,
+            surface = surfacePrimary,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceSecondary,
+            onSurfaceVariant = textSecondary,
+            surfaceContainerLowest = background,
+            surfaceContainerLow = surfacePrimary,
+            surfaceContainer = surfaceSecondary,
+            surfaceContainerHigh = surfaceElevated,
+            surfaceContainerHighest = modalBackground,
+            outline = borderStrong,
+            outlineVariant = borderDefault,
+            error = error,
+            onError = textInverted,
+            errorContainer = errorContainer,
+            onErrorContainer = error
+        )
+    } else {
+        lightColorScheme(
+            primary = primary,
+            onPrimary = textInverted,
+            primaryContainer = primaryTint,
+            onPrimaryContainer = textPrimary,
+            secondary = brandGold,
+            onSecondary = onGold,
+            secondaryContainer = goldContainer,
+            onSecondaryContainer = textPrimary,
+            tertiary = info,
+            onTertiary = textInverted,
+            tertiaryContainer = infoContainer,
+            onTertiaryContainer = info,
+            background = background,
+            onBackground = textPrimary,
+            surface = surfacePrimary,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceSecondary,
+            onSurfaceVariant = textSecondary,
+            surfaceContainerLowest = surfacePrimary,
+            surfaceContainerLow = surfacePrimary,
+            surfaceContainer = surfaceSecondary,
+            surfaceContainerHigh = surfaceElevated,
+            surfaceContainerHighest = modalBackground,
+            outline = borderStrong,
+            outlineVariant = borderDefault,
+            error = error,
+            onError = textInverted,
+            errorContainer = errorContainer,
+            onErrorContainer = error
+        )
+    }
 
 private val ReShoesShapes = Shapes(
     extraSmall = RoundedCornerShape(AppRadius.Sm),
@@ -48,12 +91,33 @@ private val ReShoesShapes = Shapes(
 
 @Composable
 fun ReShoesTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeController: ThemeController = ThemeController(isDark = darkTheme),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = ReShoesLightColorScheme,
-        typography = Typography,
-        shapes = ReShoesShapes,
-        content = content
-    )
+    val palette = if (darkTheme) DarkAtelierPalette else LightAtelierPalette
+    AppColors.syncPalette(palette)
+    val colorScheme = palette.toMaterialColorScheme()
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalReShoesPalette provides palette,
+        LocalThemeController provides themeController
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = ReShoesShapes,
+            content = content
+        )
+    }
 }

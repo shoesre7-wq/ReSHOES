@@ -113,6 +113,7 @@ import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.MembershipGateScreen
 import com.example.ui.screens.OrderReceiptAndWhatsAppDialog
 import com.example.ui.screens.OrdersScreen
+import com.example.ui.screens.PayrollSummaryScreen
 import com.example.ui.screens.PosPrinterWhatsAppScreen
 import com.example.ui.screens.QualityControlScreen
 import com.example.ui.screens.ReportsScreen
@@ -672,7 +673,18 @@ private fun AuthenticatedReShoesWorkspace(
                                 },
                                 onRecordPayment = { payroll, amount, method, ref, receiptPhoto ->
                                     viewModel.recordPayment(payroll, amount, method, ref, receiptPhoto)
-                                }
+                                },
+                                onOpenPayrollSummary = { currentRoute = "payroll_summary" }
+                            )
+                            "payroll_summary" -> PayrollSummaryScreen(
+                                uiState = uiState,
+                                onSelectMonth = { viewModel.setSelectedPayrollMonth(it) },
+                                onRefreshFromFirestore = { showToast ->
+                                    viewModel.refreshPayrollSummaryFromFirestore(showSuccessToast = showToast)
+                                },
+                                onGeneratePayroll = { viewModel.generateMonthlyPayroll(it) },
+                                onOpenFinanceDetail = { currentRoute = "finance" },
+                                onBack = { currentRoute = "finance" }
                             )
                             "orders" -> OrdersScreen(
                                 uiState = uiState,

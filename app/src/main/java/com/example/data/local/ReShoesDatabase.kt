@@ -305,9 +305,10 @@ interface ReShoesDao {
         StageProgressHistoryEntity::class,
         ServiceCatalogItemEntity::class,
         InventoryItemEntity::class,
-        InventoryMovementEntity::class
+        InventoryMovementEntity::class,
+        PendingSyncOperationEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
@@ -315,6 +316,7 @@ abstract class ReShoesDatabase : RoomDatabase() {
     abstract fun ownerFinancialDao(): OwnerFinancialDao
     abstract fun posOperationsDao(): PosOperationsDao
     abstract fun inventoryAndCatalogDao(): InventoryAndCatalogDao
+    abstract fun pendingSyncDao(): PendingSyncDao
 
     companion object {
         @Volatile
@@ -682,6 +684,36 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pending_sync_operations (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        idempotencyKey TEXT NOT NULL,
+                        moduleName TEXT NOT NULL,
+                        tableName TEXT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        recordLegacyId TEXT NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        expectedVersion INTEGER,
+                        actorUid TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        syncStatus TEXT NOT NULL,
+                        retryCount INTEGER NOT NULL,
+                        lastHttpStatus INTEGER,
+                        lastError TEXT,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_pending_sync_operations_idempotencyKey ON pending_sync_operations(idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_sync_operations_syncStatus_createdAt ON pending_sync_operations(syncStatus, createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_sync_operations_moduleName ON pending_sync_operations(moduleName)")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -689,7 +721,14 @@ abstract class ReShoesDatabase : RoomDatabase() {
                     ReShoesDatabase::class.java,
                     "reshoes_technician_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

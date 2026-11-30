@@ -442,7 +442,7 @@ class FirestoreCentralRepository(
                 groups.add(SyncGroup.POS_COMMS)
                 groups.add(SyncGroup.FINANCE)
             }
-            "finance" -> {
+            "finance", "payroll_summary" -> {
                 groups.add(SyncGroup.FINANCE)
                 groups.add(SyncGroup.WORK_PHOTOS)
             }

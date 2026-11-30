@@ -75,11 +75,19 @@ import com.example.data.remote.OrderPhotoUploadTask
 import com.example.data.remote.OrderStatusChangeEvent
 import com.example.data.remote.OrderStatusSyncRepository
 import com.example.data.remote.OrderSyncCacheState
+import com.example.data.remote.FirestorePayrollRawSnapshot
+import com.example.data.remote.FirestorePayrollSummaryRepository
+import com.example.data.remote.PayrollSummaryFetchState
 import com.example.data.remote.SyncStage
 import com.example.data.remote.WorkPhotoUploadTask
 import com.example.data.remote.WorkshopInvite
 import com.example.data.remote.WorkshopMember
 import com.example.data.remote.isSessionExpiredError
+import com.example.data.supabase.LocalDatabaseBackupSnapshot
+import com.example.data.supabase.SupabaseDataValidationReport
+import com.example.data.supabase.SupabaseGatewayStatus
+import com.example.data.supabase.SupabaseMigrationBatchReport
+import com.example.data.supabase.SupabaseRepositoryGateway
 import com.example.domain.AiNarrativeUiState
 import com.example.domain.FinancialCalculationEngine
 import com.example.domain.OwnerAiFinancialAnalyst
@@ -182,7 +190,12 @@ data class ReShoesUiState(
     // Master Service Catalog (with manual material cost & inventory link) & Workshop Inventory
     val cloudCatalogItems: List<MasterServiceItem> = emptyList(),
     val cloudInventoryItems: List<InventoryItem> = emptyList(),
-    val inventoryMovements: List<InventoryMovement> = emptyList()
+    val inventoryMovements: List<InventoryMovement> = emptyList(),
+    // Live Firestore Payroll Summary Fetch State
+    val payrollSummaryFetchState: PayrollSummaryFetchState = PayrollSummaryFetchState.Idle,
+    val payrollSummaryLiveSnapshot: FirestorePayrollRawSnapshot? = null,
+    // Supabase Cloud Migration & Offline Queue Gateway Status (safe standby until configured)
+    val supabaseGatewayStatus: SupabaseGatewayStatus = SupabaseGatewayStatus()
 ) {
     val effectiveCatalogItems: List<MasterServiceItem>
         get() = CatalogInventoryResolver.mergeCatalogItems(cloudCatalogItems)
@@ -332,6 +345,8 @@ class ReShoesViewModel(
     private val catalogInvWrites = FirestoreInventoryAndCatalogWrites(cloudRepo)
     private val orderMaintenance = FirestoreOrderMaintenance(cloudRepo)
     private val monthlyBatchResetUtility = MonthlyOrderBatchResetUtility(cloudRepo, orderMaintenance)
+    private val payrollSummaryRepo = FirestorePayrollSummaryRepository(cloudRepo)
+    private val supabaseGateway = SupabaseRepositoryGateway(localDb = cloudRepo.localDb)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
     private val imageStorageManager = FirebaseImageStorageManager(
         context = appContext,
@@ -374,7 +389,16 @@ class ReShoesViewModel(
             observeConnectivity()
             observeImageUploadQueue()
             observeOrderStatusSync()
+            observeSupabaseGateway()
             startMembershipWatcher()
+        }
+    }
+
+    private fun observeSupabaseGateway() {
+        viewModelScope.launch {
+            supabaseGateway.status.collect { gwStatus ->
+                _uiState.update { it.copy(supabaseGatewayStatus = gwStatus) }
+            }
         }
     }
 
@@ -455,6 +479,7 @@ class ReShoesViewModel(
                 if (online) {
                     val snap = _uiState.value
                     imageStorageManager.resumeWaitingSyncOnReconnect(snap.orderPhotos, snap.photos)
+                    supabaseGateway.flushPendingQueue(isOnline = true)
                 }
             }
         }
@@ -483,6 +508,10 @@ class ReShoesViewModel(
                                 authErrorMessage = null
                             )
                         }
+                        supabaseGateway.startRealtimeIfConfigured(
+                            scope = viewModelScope,
+                            userRole = member.role
+                        )
                         orderStatusSyncRepo.startRealtimeOrderSync(
                             member = member,
                             scope = viewModelScope
@@ -593,6 +622,7 @@ class ReShoesViewModel(
         membershipJob = null
         detachOwnerAccountListeners()
         orderStatusSyncRepo.stopRealtimeOrderSync()
+        supabaseGateway.stopRealtime()
         cloudRepo.stopRealtimeSync()
         aiAnalysisJob?.cancel()
     }
@@ -1294,12 +1324,54 @@ class ReShoesViewModel(
         }
     }
 
+    fun refreshPayrollSummaryFromFirestore(showSuccessToast: Boolean = false) {
+        val member = _uiState.value.activeMember ?: return
+        if (_uiState.value.payrollSummaryFetchState is PayrollSummaryFetchState.Loading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(payrollSummaryFetchState = PayrollSummaryFetchState.Loading) }
+            val result = payrollSummaryRepo.fetchTechnicianWorkAndPayrollSnapshot(member)
+            result.fold(
+                onSuccess = { snapshot ->
+                    val recordCount = snapshot.earnings.size + snapshot.payrolls.size + snapshot.assignments.size
+                    _uiState.update {
+                        it.copy(
+                            payrollSummaryLiveSnapshot = snapshot,
+                            payrollSummaryFetchState = PayrollSummaryFetchState.Success(
+                                fetchedAtMillis = snapshot.fetchedAtMillis,
+                                recordCount = recordCount,
+                                fromCache = snapshot.fromCache
+                            )
+                        )
+                    }
+                    if (showSuccessToast) {
+                        val sourceLabel = if (snapshot.fromCache) "cache offline" else "Firestore"
+                        _snackbar.tryEmit("Ringkasan payroll diperbarui dari $sourceLabel ($recordCount data)")
+                    }
+                },
+                onFailure = { error ->
+                    val expired = isSessionExpiredError(error)
+                    _uiState.update {
+                        it.copy(
+                            sessionExpired = it.sessionExpired || expired,
+                            payrollSummaryFetchState = PayrollSummaryFetchState.Error(
+                                error.message ?: "Gagal mengambil data payroll dari Firestore"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun generateMonthlyPayroll(periodMonth: String) {
         val actor = requireActor() ?: return
         val state = _uiState.value
         launchCloudAction(
             mutationKey = "gen_payroll_$periodMonth",
-            successMsg = { count -> "Payroll $periodMonth berhasil digenerate untuk $count teknisi" }
+            successMsg = { count ->
+                refreshPayrollSummaryFromFirestore(showSuccessToast = false)
+                "Payroll $periodMonth berhasil digenerate untuk $count teknisi"
+            }
         ) {
             mgmtWrites.generateMonthlyPayroll(
                 actor = actor,
@@ -1819,6 +1891,82 @@ class ReShoesViewModel(
             }
         ) {
             catalogInvWrites.deleteInventoryItem(actor, item)
+        }
+    }
+
+    // --- Supabase Phase 5A/5B/5C Owner Backup, Migration & Parity Validation ---
+
+    fun exportLocalDatabaseBackupSnapshot(
+        onComplete: (LocalDatabaseBackupSnapshot) -> Unit = {}
+    ) {
+        if (!_uiState.value.isOwner) {
+            _snackbar.tryEmit("Hanya Owner yang dapat mengekspor backup database lokal.")
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = supabaseGateway.migrationEngine.createLocalBackupSnapshot()
+            onComplete(snapshot)
+            _snackbar.tryEmit(
+                "Backup lokal selesai (${snapshot.totalRecords} record • SHA-256 ${snapshot.sha256Checksum.take(10)}...)"
+            )
+        }
+    }
+
+    fun runSupabaseMigrationBatch(
+        onComplete: (SupabaseMigrationBatchReport?) -> Unit = {}
+    ) {
+        if (!_uiState.value.isOwner) {
+            _snackbar.tryEmit("Hanya Owner yang dapat menjalankan migrasi ke Supabase.")
+            onComplete(null)
+            return
+        }
+        if (!supabaseGateway.config.isConfigured) {
+            _snackbar.tryEmit(supabaseGateway.config.validation.reason)
+            onComplete(null)
+            return
+        }
+        viewModelScope.launch {
+            val backup = supabaseGateway.migrationEngine.createLocalBackupSnapshot()
+            val report = supabaseGateway.migrationEngine.migrateSnapshotToSupabase(
+                snapshot = backup,
+                userRole = AppRole.OWNER.name
+            )
+            onComplete(report)
+            val msg = if (report.allSucceeded) {
+                "Migrasi Supabase selesai (${report.totalUploaded} record tersinkron)."
+            } else {
+                "Migrasi Supabase parsial (${report.totalUploaded} record); periksa detail error tabel."
+            }
+            _snackbar.tryEmit(msg)
+        }
+    }
+
+    fun validateSupabaseDataParity(
+        onComplete: (SupabaseDataValidationReport?) -> Unit = {}
+    ) {
+        if (!_uiState.value.isOwner) {
+            _snackbar.tryEmit("Hanya Owner yang dapat menjalankan validasi paritas Supabase.")
+            onComplete(null)
+            return
+        }
+        if (!supabaseGateway.config.isConfigured) {
+            _snackbar.tryEmit(supabaseGateway.config.validation.reason)
+            onComplete(null)
+            return
+        }
+        viewModelScope.launch {
+            val backup = supabaseGateway.migrationEngine.createLocalBackupSnapshot()
+            val report = supabaseGateway.migrationEngine.validateDataParity(
+                localCounts = backup.tableRecordCounts,
+                userRole = AppRole.OWNER.name
+            )
+            onComplete(report)
+            val msg = if (report.allMatched) {
+                "Validasi paritas Supabase COCOK 100% di seluruh tabel."
+            } else {
+                "Ditemukan ${report.discrepancyCount} perbedaan jumlah record antara lokal & Supabase."
+            }
+            _snackbar.tryEmit(msg)
         }
     }
 }

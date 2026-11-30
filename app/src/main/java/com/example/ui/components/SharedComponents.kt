@@ -94,7 +94,8 @@ import com.example.util.Formatters
 import java.io.File
 
 /**
- * Standardized ReShoes OutlinedTextField color tokens (Pure White fill, Cool Gray border, Deep Navy focus).
+ * Standardized ReShoes OutlinedTextField color tokens — calibrated for both Warm Paper Light
+ * and Obsidian Dark modes.
  */
 @Composable
 fun reShoesInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
@@ -105,18 +106,19 @@ fun reShoesInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedTextColor = AppColors.TextPrimary,
     unfocusedTextColor = AppColors.TextPrimary,
     disabledTextColor = AppColors.TextDisabled,
-    focusedContainerColor = AppColors.SurfacePrimary,
-    unfocusedContainerColor = AppColors.SurfacePrimary,
+    focusedContainerColor = if (AppColors.isDark) AppColors.SurfaceSecondary else AppColors.SurfacePrimary,
+    unfocusedContainerColor = if (AppColors.isDark) AppColors.SurfaceSecondary else AppColors.SurfacePrimary,
     disabledContainerColor = AppColors.SurfaceSecondary,
-    focusedLabelColor = AppColors.DeepNavy,
+    focusedLabelColor = AppColors.PrimaryHover,
     unfocusedLabelColor = AppColors.TextSecondary,
-    cursorColor = AppColors.DeepNavy,
+    cursorColor = AppColors.FocusRing,
     focusedPlaceholderColor = AppColors.TextMuted,
     unfocusedPlaceholderColor = AppColors.TextMuted
 )
 
 /**
- * Compact ReShoes Brand Header Bar (Deep Navy #06243A with crisp Pure White title & optional Gold/Action trailing slot).
+ * Editorial Surface-Integrated Header Bar (Warm Ivory in Light Mode, Deep Obsidian in Dark Mode)
+ * with a crisp 1dp hairline rule.
  */
 @Composable
 fun ReShoesTopBar(
@@ -129,7 +131,7 @@ fun ReShoesTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(AppColors.DeepNavy)
+            .background(AppColors.SurfacePrimary)
     ) {
         Row(
             modifier = Modifier
@@ -146,7 +148,7 @@ fun ReShoesTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Kembali",
-                        tint = AppColors.OnNavyPrimary,
+                        tint = AppColors.TextPrimary,
                         modifier = Modifier.size(AppIconSize.Nav)
                     )
                 }
@@ -156,7 +158,7 @@ fun ReShoesTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
-                    color = AppColors.OnNavyPrimary,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -164,7 +166,7 @@ fun ReShoesTopBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.OnNavySecondary,
+                        color = AppColors.TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -179,7 +181,7 @@ fun ReShoesTopBar(
                 )
             }
         }
-        HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.OnNavyDivider)
+        HorizontalDivider(thickness = AppComponentSize.BorderHairline, color = AppColors.BorderDefault)
     }
 }
 
@@ -309,7 +311,7 @@ fun GoldAccentButton(
         shape = RoundedCornerShape(AppRadius.Lg),
         colors = ButtonDefaults.buttonColors(
             containerColor = AppColors.BrandGold,
-            contentColor = AppColors.DeepNavy,
+            contentColor = AppColors.OnGold,
             disabledContainerColor = AppColors.SurfaceElevated,
             disabledContentColor = AppColors.TextDisabled
         ),
@@ -505,19 +507,19 @@ fun StatusBadge(
     Surface(
         color = visual.bg,
         shape = RoundedCornerShape(AppRadius.Pill),
-        border = BorderStroke(1.dp, visual.fg.copy(alpha = 0.28f)),
+        border = BorderStroke(AppComponentSize.BorderHairline, visual.fg.copy(alpha = 0.24f)),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(
-                imageVector = visual.icon,
-                contentDescription = null,
-                tint = visual.fg,
-                modifier = Modifier.size(12.dp)
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(visual.fg)
             )
             Text(
                 text = labelOverride ?: visual.label,
@@ -532,7 +534,8 @@ fun StatusBadge(
 }
 
 /**
- * Compact KPI Metric Card — uses tabular figures for exact numeric scanning.
+ * Editorial Ledger KPI Card — clean left accent rule, tracked uppercase label,
+ * subtle unboxed micro-icon, and crisp JetBrains Mono tabular value.
  */
 @Composable
 fun KpiMetricCard(
@@ -552,54 +555,65 @@ fun KpiMetricCard(
         color = AppColors.SurfacePrimary,
         border = BorderStroke(AppComponentSize.BorderHairline, AppColors.BorderDefault)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(AppRadius.Sm))
-                        .background(accentColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(34.dp)
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(AppRadius.Pill))
+                    .background(accentColor)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(
+                        text = title.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 0.6.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = AppColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
+                        tint = accentColor.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.tabular(),
-                color = AppColors.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextMuted,
+                    text = value,
+                    style = MaterialTheme.typography.headlineSmall.tabular(),
+                    color = AppColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -622,21 +636,12 @@ fun EmptyStateCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(AppRadius.Lg))
-                    .background(AppColors.SurfaceElevated)
-                    .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Lg)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = AppColors.TextSecondary,
-                    modifier = Modifier.size(AppIconSize.Lg)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = AppColors.TextMuted,
+                modifier = Modifier.size(28.dp)
+            )
             Spacer(Modifier.height(AppSpacing.Sm))
             Text(
                 text = title,
@@ -755,12 +760,14 @@ fun QcPassRateCard(
                 modifier = Modifier.size(72.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val trackColor = AppColors.SurfaceElevated
+                val passColor = AppColors.Success
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeWidth = 8.dp.toPx()
                     val inset = strokeWidth / 2f
                     val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                     drawArc(
-                        color = AppColors.SurfaceElevated,
+                        color = trackColor,
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -769,7 +776,7 @@ fun QcPassRateCard(
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = AppColors.Success,
+                        color = passColor,
                         startAngle = -90f,
                         sweepAngle = (qcPassRate / 100f) * 360f,
                         useCenter = false,
@@ -1275,6 +1282,7 @@ fun ShoeQrCodeDialog(
                         .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(AppRadius.Card))
                         .padding(14.dp)
                 ) {
+                    val qrDotColor = AppColors.DeepNavy
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val n = matrix.size
                         val cellW = size.width / n
@@ -1283,7 +1291,7 @@ fun ShoeQrCodeDialog(
                             for (c in 0 until n) {
                                 if (matrix[r][c]) {
                                     drawRect(
-                                        color = AppColors.DeepNavy,
+                                        color = qrDotColor,
                                         topLeft = Offset(c * cellW, r * cellH),
                                         size = Size(cellW + 0.5f, cellH + 0.5f)
                                     )
