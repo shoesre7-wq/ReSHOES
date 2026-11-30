@@ -225,7 +225,8 @@ class SupabaseRealtimeClient(
 
     private suspend fun joinAllSubscribedTables() {
         val socket = activeWebSocket ?: return
-        val token = accessTokenProvider()?.takeIf { it.isNotBlank() } ?: config.anonKey
+        val userJwt = accessTokenProvider()?.takeIf { it.isNotBlank() }
+        val jwtToken = userJwt ?: config.anonKey.takeIf { it.count { ch -> ch == '.' } == 2 }
         val changes = subscribedTables.map { table ->
             linkedMapOf<String, Any?>(
                 "event" to "*",
@@ -240,9 +241,11 @@ class SupabaseRealtimeClient(
                 "broadcast" to linkedMapOf("self" to false),
                 "presence" to linkedMapOf("key" to ""),
                 "postgres_changes" to changes
-            ),
-            "access_token" to token
+            )
         )
+        if (!jwtToken.isNullOrBlank()) {
+            joinPayload["access_token"] = jwtToken
+        }
 
         val joinMsg = linkedMapOf<String, Any?>(
             "topic" to "realtime:reshoes_central_sync",

@@ -120,6 +120,29 @@ class SupabaseMigrationAndSyncTest {
         )
         val deniedRes = deniedClient.pingHealth(userRole = "OWNER")
         assertTrue(deniedRes is SupabaseApiResult.PermissionDenied)
+
+        // New-format sb_publishable_ key must be sent in apikey only (NOT Authorization: Bearer)
+        val publishableConfig = SupabaseConfig(
+            baseUrl = "https://reshoesdemo.supabase.co",
+            anonKey = "sb_publishable_demo_public_key_12345"
+        )
+        val pubClient = SupabaseRestClient(
+            config = publishableConfig,
+            transport = object : SupabaseHttpTransport {
+                override suspend fun execute(
+                    method: String,
+                    url: String,
+                    headers: Map<String, String>,
+                    jsonBody: String?
+                ): SupabaseHttpResponse {
+                    assertEquals("sb_publishable_demo_public_key_12345", headers["apikey"])
+                    assertFalse(headers.containsKey("Authorization"))
+                    return SupabaseHttpResponse(200, """{"swagger":"2.0"}""")
+                }
+            },
+            retryBaseDelayMs = 1L
+        )
+        assertTrue(pubClient.pingHealth(userRole = "OWNER") is SupabaseApiResult.Success)
     }
 
     @Test

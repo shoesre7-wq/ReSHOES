@@ -114,13 +114,16 @@ class SupabaseRestClient(
     }
 
     private suspend fun buildHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> {
-        val bearerToken = accessTokenProvider()?.takeIf { it.isNotBlank() } ?: config.anonKey
+        val userJwt = accessTokenProvider()?.takeIf { it.isNotBlank() }
+        val bearerToken = userJwt ?: config.anonKey.takeIf { it.count { ch -> ch == '.' } == 2 }
         val headers = linkedMapOf(
             "apikey" to config.anonKey,
-            "Authorization" to "Bearer $bearerToken",
             "Accept" to "application/json",
             "Content-Type" to "application/json"
         )
+        if (!bearerToken.isNullOrBlank()) {
+            headers["Authorization"] = "Bearer $bearerToken"
+        }
         headers.putAll(extra)
         return headers
     }
