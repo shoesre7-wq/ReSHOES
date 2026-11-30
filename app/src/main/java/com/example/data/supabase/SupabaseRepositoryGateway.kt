@@ -35,6 +35,13 @@ data class OfflineQueueFlushResult(
     val skippedUnconfigured: Boolean = false
 )
 
+data class SupabaseReconnectResult(
+    val connected: Boolean,
+    val httpStatus: Int,
+    val flushedCount: Int,
+    val message: String
+)
+
 /**
  * Unified Repository Gateway bridging UI/ViewModel -> Room Cache + Offline Pending Queue ->
  * Supabase PostgreSQL REST + Realtime (Phases 4, 5D, 6, 7).
@@ -91,6 +98,96 @@ class SupabaseRepositoryGateway(
     fun stopRealtime() {
         realtimeClient.disconnect()
         _status.update { it.copy(realtimeState = SupabaseRealtimeConnectionState.DISCONNECTED) }
+    }
+
+    fun updateRealtimeState(state: SupabaseRealtimeConnectionState) {
+        _status.update { it.copy(realtimeState = state) }
+    }
+
+    /**
+     * Tears down and re-establishes the Supabase REST + Realtime connection, verifies live
+     * endpoint health via PostgREST ping, and flushes queued offline operations.
+     */
+    suspend fun reconnect(
+        scope: CoroutineScope,
+        userRole: String,
+        isOnline: Boolean,
+        onReconnected: suspend () -> Unit = {}
+    ): SupabaseReconnectResult = withContext(Dispatchers.IO) {
+        if (!config.isConfigured) {
+            _status.update {
+                it.copy(
+                    backendMode = CloudBackendMode.FIRESTORE_ACTIVE,
+                    isConfigured = false,
+                    configMessage = config.validation.reason,
+                    realtimeState = SupabaseRealtimeConnectionState.DISCONNECTED,
+                    lastError = config.validation.reason
+                )
+            }
+            return@withContext SupabaseReconnectResult(
+                connected = false,
+                httpStatus = 0,
+                flushedCount = 0,
+                message = config.validation.reason
+            )
+        }
+        if (!isOnline) {
+            val msg = "Perangkat sedang offline. Antrean sinkronisasi Supabase akan dikirim otomatis saat koneksi kembali."
+            _status.update { it.copy(lastError = msg) }
+            return@withContext SupabaseReconnectResult(
+                connected = false,
+                httpStatus = 0,
+                flushedCount = 0,
+                message = msg
+            )
+        }
+
+        realtimeClient.disconnect()
+        when (val ping = restClient.pingHealth(userRole = userRole)) {
+            is SupabaseApiResult.Success -> {
+                val now = System.currentTimeMillis()
+                realtimeClient.connectAndSubscribe(
+                    scope = scope,
+                    userRole = userRole,
+                    onReconnected = {
+                        flushPendingQueue(isOnline = true)
+                        onReconnected()
+                    }
+                )
+                val flushed = flushPendingQueue(isOnline = true)
+                _status.update {
+                    it.copy(
+                        backendMode = CloudBackendMode.SUPABASE_DUAL_SYNC,
+                        isConfigured = true,
+                        configMessage = "Terhubung ke Supabase PostgreSQL.",
+                        lastSyncedAtMillis = now,
+                        lastError = null,
+                        realtimeState = realtimeClient.connectionState.value
+                    )
+                }
+                SupabaseReconnectResult(
+                    connected = true,
+                    httpStatus = ping.httpStatus,
+                    flushedCount = flushed.syncedCount,
+                    message = "Koneksi ulang Supabase berhasil (${flushed.syncedCount} antrean tersinkron)."
+                )
+            }
+            is SupabaseApiResult.PermissionDenied -> {
+                val msg = "Autentikasi Supabase ditolak (HTTP ${ping.httpStatus}): ${ping.message}"
+                _status.update { it.copy(lastError = msg) }
+                SupabaseReconnectResult(false, ping.httpStatus, 0, msg)
+            }
+            is SupabaseApiResult.Conflict -> {
+                val msg = "Konflik koneksi Supabase (HTTP ${ping.httpStatus}): ${ping.message}"
+                _status.update { it.copy(lastError = msg) }
+                SupabaseReconnectResult(false, ping.httpStatus, 0, msg)
+            }
+            is SupabaseApiResult.Failure -> {
+                val msg = "Gagal terhubung ke Supabase: ${ping.message}"
+                _status.update { it.copy(lastError = msg) }
+                SupabaseReconnectResult(false, ping.httpStatus, 0, msg)
+            }
+        }
     }
 
     /**

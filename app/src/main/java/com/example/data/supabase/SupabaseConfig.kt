@@ -120,10 +120,11 @@ data class SupabaseConfig(
         }
 
         /**
-         * Decodes JWT payload (without logging it) and detects `"role":"service_role"` to prevent
-         * accidental privilege leakage in client builds.
+         * Rejects privileged Supabase secret keys in both legacy JWT (`"role":"service_role"`)
+         * and new opaque (`sb_secret_...`) formats to prevent accidental privilege leakage.
          */
         internal fun isServiceRoleJwt(token: String): Boolean {
+            if (token.trim().startsWith("sb_secret_", ignoreCase = true)) return true
             val parts = token.split('.')
             if (parts.size != 3) return false
             return try {

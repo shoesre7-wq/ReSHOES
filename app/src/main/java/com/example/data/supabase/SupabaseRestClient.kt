@@ -137,6 +137,24 @@ class SupabaseRestClient(
         return urlBuilder.build().toString()
     }
 
+    /**
+     * Lightweight live connectivity & API-key verification against PostgREST root (`/rest/v1/`).
+     */
+    suspend fun pingHealth(
+        userRole: String = "UNKNOWN"
+    ): SupabaseApiResult<Boolean> {
+        return executeWithRetry(
+            method = "GET",
+            url = "${config.restBaseUrl}/",
+            extraHeaders = emptyMap(),
+            jsonBody = null,
+            moduleName = "HEALTH_CHECK",
+            operationType = "PING",
+            userRole = userRole,
+            slaTargetMs = SupabaseSlaTargets.READ_WRITE_UPDATE_MS
+        ) { true }
+    }
+
     suspend fun selectRows(
         table: String,
         filters: Map<String, String> = emptyMap(),

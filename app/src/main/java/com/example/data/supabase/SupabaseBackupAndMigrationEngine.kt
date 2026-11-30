@@ -468,7 +468,7 @@ class SupabaseBackupAndMigrationEngine(
         val templates = dao.observeServiceTemplates().first().map { it.toDomain() }
         val catalogItems = invDao.observeCatalogItems().first().map { it.toDomain() }
         val inventoryItems = invDao.observeInventoryItems().first().map { it.toDomain() }
-        val inventoryMovements = invDao.observeInventoryMovements().first().map { it.toDomain() }
+        val inventoryMovements = invDao.getAllInventoryMovementsOnce().map { it.toDomain() }
         val orders = dao.observeOrders().first().map { it.toDomain() }
         val shoes = dao.observeShoes().first().map { it.toDomain() }
         val assignments = dao.observeAssignments().first().map { it.toDomain() }

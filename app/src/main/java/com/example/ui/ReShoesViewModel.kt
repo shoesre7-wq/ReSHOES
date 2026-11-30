@@ -87,6 +87,7 @@ import com.example.data.supabase.LocalDatabaseBackupSnapshot
 import com.example.data.supabase.SupabaseDataValidationReport
 import com.example.data.supabase.SupabaseGatewayStatus
 import com.example.data.supabase.SupabaseMigrationBatchReport
+import com.example.data.supabase.SupabaseReconnectResult
 import com.example.data.supabase.SupabaseRepositoryGateway
 import com.example.domain.AiNarrativeUiState
 import com.example.domain.FinancialCalculationEngine
@@ -398,6 +399,11 @@ class ReShoesViewModel(
         viewModelScope.launch {
             supabaseGateway.status.collect { gwStatus ->
                 _uiState.update { it.copy(supabaseGatewayStatus = gwStatus) }
+            }
+        }
+        viewModelScope.launch {
+            supabaseGateway.realtimeClient.connectionState.collect { rtState ->
+                supabaseGateway.updateRealtimeState(rtState)
             }
         }
     }
@@ -1967,6 +1973,23 @@ class ReShoesViewModel(
                 "Ditemukan ${report.discrepancyCount} perbedaan jumlah record antara lokal & Supabase."
             }
             _snackbar.tryEmit(msg)
+        }
+    }
+
+    fun reconnectSupabase(
+        onComplete: (SupabaseReconnectResult) -> Unit = {}
+    ) {
+        val state = _uiState.value
+        val role = state.activeMember?.role ?: AppRole.TECHNICIAN.name
+        val isOnline = state.cloudSyncState.isOnline
+        viewModelScope.launch {
+            val result = supabaseGateway.reconnect(
+                scope = viewModelScope,
+                userRole = role,
+                isOnline = isOnline
+            )
+            onComplete(result)
+            _snackbar.tryEmit(result.message)
         }
     }
 }

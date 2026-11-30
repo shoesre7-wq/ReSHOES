@@ -68,9 +68,58 @@ class SupabaseMigrationAndSyncTest {
         assertFalse(serviceRoleConfig.isConfigured)
         assertTrue(serviceRoleConfig.validation.reason.contains("SERVICE_ROLE", ignoreCase = true))
 
+        val secretKeyConfig = SupabaseConfig(
+            baseUrl = "https://reshoesdemo.supabase.co",
+            anonKey = "sb_secret_fake_privileged_key_12345"
+        )
+        assertFalse(secretKeyConfig.isConfigured)
+
+        val publishableConfig = SupabaseConfig(
+            baseUrl = "https://reshoesdemo.supabase.co",
+            anonKey = "sb_publishable_demo_public_key_12345"
+        )
+        assertTrue(publishableConfig.isConfigured)
+
         assertTrue(validTestConfig.isConfigured)
         assertEquals("https://reshoesdemo.supabase.co/rest/v1", validTestConfig.restBaseUrl)
         assertTrue(validTestConfig.realtimeWebSocketUrl.startsWith("wss://reshoesdemo.supabase.co/realtime/v1/websocket"))
+    }
+
+    @Test
+    fun restClient_pingHealth_distinguishesHealthyAndUnauthorizedResponses() = runBlocking {
+        val okClient = SupabaseRestClient(
+            config = validTestConfig,
+            transport = object : SupabaseHttpTransport {
+                override suspend fun execute(
+                    method: String,
+                    url: String,
+                    headers: Map<String, String>,
+                    jsonBody: String?
+                ): SupabaseHttpResponse {
+                    assertEquals("GET", method)
+                    assertTrue(url.endsWith("/rest/v1/"))
+                    return SupabaseHttpResponse(200, """{"swagger":"2.0"}""")
+                }
+            },
+            retryBaseDelayMs = 1L
+        )
+        val okRes = okClient.pingHealth(userRole = "OWNER")
+        assertTrue(okRes is SupabaseApiResult.Success)
+
+        val deniedClient = SupabaseRestClient(
+            config = validTestConfig,
+            transport = object : SupabaseHttpTransport {
+                override suspend fun execute(
+                    method: String,
+                    url: String,
+                    headers: Map<String, String>,
+                    jsonBody: String?
+                ): SupabaseHttpResponse = SupabaseHttpResponse(401, """{"message":"Invalid API key"}""")
+            },
+            retryBaseDelayMs = 1L
+        )
+        val deniedRes = deniedClient.pingHealth(userRole = "OWNER")
+        assertTrue(deniedRes is SupabaseApiResult.PermissionDenied)
     }
 
     @Test

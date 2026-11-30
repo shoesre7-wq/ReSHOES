@@ -148,6 +148,9 @@ interface InventoryAndCatalogDao {
     @Query("SELECT * FROM inventory_movements ORDER BY createdAt DESC LIMIT 300")
     fun observeInventoryMovements(): Flow<List<InventoryMovementEntity>>
 
+    @Query("SELECT * FROM inventory_movements ORDER BY createdAt ASC")
+    suspend fun getAllInventoryMovementsOnce(): List<InventoryMovementEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInventoryMovements(items: List<InventoryMovementEntity>)
 
