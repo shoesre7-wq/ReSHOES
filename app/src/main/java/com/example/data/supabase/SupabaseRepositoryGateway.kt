@@ -62,6 +62,10 @@ class SupabaseRepositoryGateway(
     private val pendingDao: PendingSyncDao get() = localDb.pendingSyncDao()
     val migrationEngine = SupabaseBackupAndMigrationEngine(localDb, restClient)
 
+    /** Singleton `supabase-kt` SDK client (Auth, Postgrest, Realtime) shared app-wide. */
+    val sdkClient: io.github.jan.supabase.SupabaseClient?
+        get() = SupabaseClient.getOrNull(config)
+
     private val _status = MutableStateFlow(
         SupabaseGatewayStatus(
             backendMode = if (config.isConfigured) CloudBackendMode.SUPABASE_DUAL_SYNC else CloudBackendMode.FIRESTORE_ACTIVE,

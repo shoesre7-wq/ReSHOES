@@ -103,6 +103,10 @@ import com.example.data.remote.authStateFlow
 import com.example.data.remote.launchInteractiveGoogleSignIn
 import com.example.data.remote.performSafeGoogleSignOut
 import com.example.ui.ReShoesViewModel
+import com.example.ui.components.LiveSystemHealthDialog
+import com.example.ui.components.LiveSystemHealthSnapshot
+import com.example.ui.components.LiveSystemStatusBadge
+import com.example.ui.components.evaluateLiveSystemHealth
 import com.example.ui.screens.ArchiveScreen
 import com.example.ui.screens.AuditAndProfileScreen
 import com.example.ui.screens.CreateOrderDialog
@@ -320,6 +324,7 @@ private fun AuthenticatedReShoesWorkspace(
 
     var currentRoute by rememberSaveable(uiState.currentUserId) { mutableStateOf("dashboard") }
     var showCreateOrderDialog by rememberSaveable { mutableStateOf(false) }
+    var showLiveHealthDialog by rememberSaveable { mutableStateOf(false) }
 
     // Route-scoped real-time listener management (avoids reading unused collections)
     LaunchedEffect(currentRoute) {
@@ -521,14 +526,40 @@ private fun AuthenticatedReShoesWorkspace(
                     val waitingSyncWorkCount = remember(uiState.photos) {
                         uiState.photos.count { it.isWaitingSync }
                     }
+                    val totalFailedPhotoCount = failedOrderPhotoCount + failedWorkPhotoCount
+                    val liveSystemHealth = remember(
+                        uiState.cloudSyncState,
+                        uiState.orderSyncState,
+                        uiState.activeMember,
+                        uiState.sessionExpired,
+                        uiState.supabaseGatewayStatus,
+                        uiState.serviceTemplates.size,
+                        uiState.activeCatalogItems.size,
+                        uiState.effectiveInventoryItems.size,
+                        totalFailedPhotoCount
+                    ) {
+                        evaluateLiveSystemHealth(
+                            cloudSyncState = uiState.cloudSyncState,
+                            orderSyncState = uiState.orderSyncState,
+                            hasActiveMember = uiState.activeMember != null,
+                            sessionExpired = uiState.sessionExpired,
+                            supabaseStatus = uiState.supabaseGatewayStatus,
+                            hasServiceTemplates = uiState.serviceTemplates.isNotEmpty(),
+                            hasCatalogItems = uiState.activeCatalogItems.isNotEmpty(),
+                            hasInventoryItems = uiState.effectiveInventoryItems.isNotEmpty(),
+                            totalFailedPhotos = totalFailedPhotoCount
+                        )
+                    }
                     CloudSyncStatusStrip(
                         userName = uiState.currentUserName,
                         roleLabel = uiState.activeViewRole.labelId,
                         syncState = uiState.cloudSyncState,
                         uploadState = uiState.imageUploadState,
-                        totalFailedPhotos = failedOrderPhotoCount + failedWorkPhotoCount,
+                        totalFailedPhotos = totalFailedPhotoCount,
                         totalWaitingSyncPhotos = waitingSyncOrderCount + waitingSyncWorkCount,
                         sessionExpired = uiState.sessionExpired,
+                        liveSystemHealth = liveSystemHealth,
+                        onOpenLiveHealthDialog = { showLiveHealthDialog = true },
                         onRetryAllUploads = { viewModel.retryAllFailedUploads() },
                         onReauthenticate = performSignOut
                     )
@@ -941,6 +972,29 @@ private fun AuthenticatedReShoesWorkspace(
                 onDismiss = { viewModel.clearRecentlyCreatedOrderNumber() }
             )
         }
+
+        if (showLiveHealthDialog) {
+            val failedPhotosNow = uiState.orderPhotos.count { it.isFailedUpload } +
+                uiState.photos.count { it.isFailedUpload }
+            val dialogHealth = evaluateLiveSystemHealth(
+                cloudSyncState = uiState.cloudSyncState,
+                orderSyncState = uiState.orderSyncState,
+                hasActiveMember = uiState.activeMember != null,
+                sessionExpired = uiState.sessionExpired,
+                supabaseStatus = uiState.supabaseGatewayStatus,
+                hasServiceTemplates = uiState.serviceTemplates.isNotEmpty(),
+                hasCatalogItems = uiState.activeCatalogItems.isNotEmpty(),
+                hasInventoryItems = uiState.effectiveInventoryItems.isNotEmpty(),
+                totalFailedPhotos = failedPhotosNow
+            )
+            LiveSystemHealthDialog(
+                snapshot = dialogHealth,
+                totalFailedPhotos = failedPhotosNow,
+                onReconnectSupabase = { viewModel.reconnectSupabase() },
+                onRetryFailedPhotos = { viewModel.retryAllFailedUploads() },
+                onDismiss = { showLiveHealthDialog = false }
+            )
+        }
     }
 }
 
@@ -953,6 +1007,8 @@ private fun CloudSyncStatusStrip(
     totalFailedPhotos: Int,
     totalWaitingSyncPhotos: Int,
     sessionExpired: Boolean,
+    liveSystemHealth: LiveSystemHealthSnapshot,
+    onOpenLiveHealthDialog: () -> Unit,
     onRetryAllUploads: () -> Unit,
     onReauthenticate: () -> Unit
 ) {
@@ -1112,23 +1168,30 @@ private fun CloudSyncStatusStrip(
                                 }
                             }
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Text(
-                                text = compactStatusText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = dotColor,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
+                        LiveSystemStatusBadge(
+                            snapshot = liveSystemHealth,
+                            compact = isCompactPhone,
+                            onClick = onOpenLiveHealthDialog
+                        )
+                        if (!isCompactPhone || !liveSystemHealth.allSystemsLive) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = compactStatusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = dotColor,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
