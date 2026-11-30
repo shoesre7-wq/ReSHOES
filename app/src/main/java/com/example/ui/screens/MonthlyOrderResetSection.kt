@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -22,6 +25,8 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,9 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.MonthlyOrderResetPreview
+import com.example.data.remote.BatchResetConfirmation
+import com.example.data.remote.MonthlyBatchResetPlan
+import com.example.data.remote.MonthlyBatchResetResult
+import com.example.data.remote.MonthlyOrderBatchResetPlanner
 import com.example.data.remote.OrderDeletionResult
-import com.example.data.remote.OrderMaintenancePlanner
 import com.example.ui.ReShoesUiState
 import com.example.ui.components.DestructiveButton
 import com.example.ui.components.ReShoesCard
@@ -64,26 +71,37 @@ fun MonthlyOrderResetCard(
         includeActiveOrders: Boolean,
         resetOrderSequence: Boolean,
         onSuccess: (OrderDeletionResult) -> Unit
-    ) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
+    onBatchResetMonthlyOrders: (
+        selectedMonths: List<String>,
+        includeActiveOrders: Boolean,
+        resetOrderSequence: Boolean,
+        confirmation: BatchResetConfirmation,
+        onSuccess: (MonthlyBatchResetResult) -> Unit
+    ) -> Unit = { months, includeActive, resetSeq, _, onDone ->
+        val firstMonth = months.firstOrNull()
+        if (!firstMonth.isNullOrBlank()) {
+            onResetMonthlyOrders(firstMonth, includeActive, resetSeq) { res ->
+                onDone(
+                    MonthlyBatchResetResult(
+                        resetMonths = listOf(firstMonth),
+                        deletionResult = res,
+                        batchesCommitted = 1,
+                        serverReconciledOrdersCount = res.deletedOrders
+                    )
+                )
+            }
+        }
+    },
     modifier: Modifier = Modifier
 ) {
-    val availableMonths = remember(uiState.orders) {
-        OrderMaintenancePlanner.availableOrderMonths(uiState.orders)
-    }
-    var selectedMonth by remember(availableMonths) {
-        mutableStateOf(
-            availableMonths.firstOrNull { month ->
-                uiState.orders.any { OrderMaintenancePlanner.orderPeriodMonth(it) == month }
-            } ?: availableMonths.firstOrNull() ?: Formatters.currentPeriodMonth()
-        )
-    }
-    var includeActiveOrders by remember(selectedMonth) { mutableStateOf(false) }
-    var resetOrderSequence by remember(selectedMonth) { mutableStateOf(false) }
+    var includeActiveOrders by remember { mutableStateOf(false) }
+    var resetOrderSequence by remember { mutableStateOf(false) }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var confirmText by remember { mutableStateOf("") }
+    var acknowledgedPermanent by remember { mutableStateOf(false) }
 
-    val preview = remember(
-        selectedMonth,
+    val monthGroups = remember(
         includeActiveOrders,
         uiState.orders,
         uiState.shoes,
@@ -94,8 +112,7 @@ fun MonthlyOrderResetCard(
         uiState.stageProgressHistory,
         uiState.whatsAppMessageLogs
     ) {
-        OrderMaintenancePlanner.buildMonthlyResetPreview(
-            periodMonth = selectedMonth,
+        MonthlyOrderBatchResetPlanner.groupOrdersByMonth(
             includeActiveOrders = includeActiveOrders,
             orders = uiState.orders,
             shoes = uiState.shoes,
@@ -108,7 +125,45 @@ fun MonthlyOrderResetCard(
         )
     }
 
-    val isResetting = uiState.inFlightMutations.contains("monthly_reset_$selectedMonth")
+    var selectedMonths by remember(monthGroups.map { it.periodMonth }) {
+        val defaultMonth = monthGroups.firstOrNull { it.totalOrders > 0 }?.periodMonth
+            ?: monthGroups.firstOrNull()?.periodMonth
+            ?: Formatters.currentPeriodMonth()
+        mutableStateOf(listOf(defaultMonth))
+    }
+
+    val batchPlan = remember(
+        selectedMonths,
+        includeActiveOrders,
+        uiState.orders,
+        uiState.shoes,
+        uiState.assignments,
+        uiState.orderPhotos,
+        uiState.photos,
+        uiState.qcInspections,
+        uiState.stageProgressHistory,
+        uiState.whatsAppMessageLogs
+    ) {
+        MonthlyOrderBatchResetPlanner.buildBatchResetPlan(
+            selectedMonths = selectedMonths,
+            includeActiveOrders = includeActiveOrders,
+            orders = uiState.orders,
+            shoes = uiState.shoes,
+            assignments = uiState.assignments,
+            orderPhotos = uiState.orderPhotos,
+            workPhotos = uiState.photos,
+            qcInspections = uiState.qcInspections,
+            stageHistory = uiState.stageProgressHistory,
+            whatsAppLogs = uiState.whatsAppMessageLogs
+        )
+    }
+
+    val completedPastMonths = remember(monthGroups) {
+        MonthlyOrderBatchResetPlanner.selectCompletedPastMonths(monthGroups)
+    }
+    val isResetting = uiState.inFlightMutations.any {
+        it.startsWith("monthly_batch_reset_") || it.startsWith("monthly_reset_")
+    }
 
     ReShoesCard(
         containerColor = AppColors.SurfacePrimary,
@@ -135,13 +190,13 @@ fun MonthlyOrderResetCard(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Reset Data Orderan Perbulan",
+                            text = "Batch Reset Orderan Perbulan",
                             style = MaterialTheme.typography.titleMedium,
                             color = AppColors.TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Hapus permanen data order bulan terpilih agar database tetap ringan",
+                            text = "Pilih satu atau beberapa bulan order untuk dibersihkan secara batch di Firestore",
                             style = MaterialTheme.typography.labelSmall,
                             color = AppColors.TextSecondary
                         )
@@ -149,33 +204,60 @@ fun MonthlyOrderResetCard(
                 }
                 StatusBadge(
                     status = if (uiState.isOwner) "REWORK" else "WAITING",
-                    labelOverride = if (uiState.isOwner) "Database" else "Owner"
+                    labelOverride = if (uiState.isOwner) "${selectedMonths.size} Bln" else "Owner"
                 )
             }
 
-            // Month selector chips
-            Text(
-                text = "Pilih Bulan Order",
-                style = MaterialTheme.typography.labelMedium,
-                color = AppColors.TextSecondary
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(availableMonths, key = { it }) { month ->
-                    val monthCount = uiState.orders.count { OrderMaintenancePlanner.orderPeriodMonth(it) == month }
-                    val shortLabel = "${Formatters.formatPeriodMonthLabel(month)} ($monthCount)"
-                    DarkFilterChip(
-                        selected = selectedMonth == month,
-                        label = shortLabel,
-                        onClick = { selectedMonth = month },
-                        modifier = Modifier.testTag("monthly_reset_chip_$month")
+            // Month selector chips (multi-select grouped by month)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Pilih Bulan Order (Ketuk untuk multi-pilih)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (completedPastMonths.isNotEmpty()) {
+                    Text(
+                        text = "Pilih Bulan Lalu (${completedPastMonths.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppColors.PrimaryHover,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable { selectedMonths = completedPastMonths }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("monthly_reset_select_past_months")
                     )
                 }
             }
 
-            // Live impact breakdown
-            MonthlyImpactSummaryBox(preview = preview)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(monthGroups, key = { it.periodMonth }) { grp ->
+                    val isSelected = grp.periodMonth in selectedMonths
+                    val shortLabel = "${grp.periodLabel} (${grp.totalOrders})"
+                    DarkFilterChip(
+                        selected = isSelected,
+                        label = shortLabel,
+                        onClick = {
+                            selectedMonths = if (isSelected) {
+                                if (selectedMonths.size > 1) selectedMonths - grp.periodMonth
+                                else selectedMonths
+                            } else {
+                                (selectedMonths + grp.periodMonth).distinct().sortedDescending()
+                            }
+                        },
+                        modifier = Modifier.testTag("monthly_reset_chip_${grp.periodMonth}")
+                    )
+                }
+            }
 
-            if (preview.inProgressOrders > 0 && !includeActiveOrders) {
+            // Live batch impact breakdown across selected months
+            MonthlyBatchImpactSummaryBox(plan = batchPlan)
+
+            if (batchPlan.protectedActiveOrdersCount > 0 && !includeActiveOrders) {
                 Surface(
                     color = AppColors.WarningContainer,
                     shape = RoundedCornerShape(AppRadius.Md),
@@ -194,7 +276,7 @@ fun MonthlyOrderResetCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Ada ${preview.inProgressOrders} order masih aktif/diproses di ${preview.periodLabel} dan otomatis dilindungi.",
+                            text = "Ada ${batchPlan.protectedActiveOrdersCount} order masih aktif/diproses pada bulan terpilih dan otomatis dilindungi.",
                             style = MaterialTheme.typography.labelSmall,
                             color = AppColors.Warning
                         )
@@ -215,7 +297,7 @@ fun MonthlyOrderResetCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Sertakan order aktif/berjalan bulan ini",
+                            text = "Sertakan order aktif/berjalan",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.TextPrimary,
                             fontWeight = FontWeight.Medium
@@ -266,18 +348,25 @@ fun MonthlyOrderResetCard(
                     )
                 }
 
+                val targetPeriodSummary = if (batchPlan.selectedMonths.size == 1) {
+                    batchPlan.monthSummaries.firstOrNull()?.periodLabel ?: ""
+                } else {
+                    "${batchPlan.selectedMonths.size} Bulan"
+                }
+
                 DestructiveButton(
                     text = if (isResetting) {
-                        "Membersihkan Database..."
-                    } else if (preview.targetOrdersCount == 0) {
-                        "Tidak Ada Order Target (${preview.periodLabel})"
+                        "Menjalankan Batch Reset..."
+                    } else if (batchPlan.totalTargetOrders == 0) {
+                        "Tidak Ada Order Target ($targetPeriodSummary)"
                     } else {
-                        "Reset ${preview.targetOrdersCount} Order (${preview.periodLabel})"
+                        "Batch Reset ${batchPlan.totalTargetOrders} Order ($targetPeriodSummary)"
                     },
                     icon = Icons.Outlined.DeleteForever,
-                    enabled = !isResetting && preview.targetOrdersCount > 0,
+                    enabled = !isResetting && batchPlan.totalTargetOrders > 0,
                     onClick = {
                         confirmText = ""
+                        acknowledgedPermanent = false
                         showConfirmDialog = true
                     },
                     modifier = Modifier
@@ -296,7 +385,7 @@ fun MonthlyOrderResetCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Reset database bulanan hanya dapat dijalankan oleh akun Owner.",
+                            text = "Batch reset database bulanan hanya dapat dijalankan oleh akun Owner.",
                             style = MaterialTheme.typography.labelSmall,
                             color = AppColors.Warning,
                             fontWeight = FontWeight.Medium
@@ -308,29 +397,45 @@ fun MonthlyOrderResetCard(
     }
 
     if (showConfirmDialog) {
-        val isTypedMatch = confirmText.trim().equals("RESET", ignoreCase = true)
+        val candidateConfirmation = BatchResetConfirmation(
+            selectedMonths = batchPlan.selectedMonths,
+            expectedChallenge = batchPlan.confirmationChallenge,
+            typedInput = confirmText,
+            acknowledgedPermanentDeletion = acknowledgedPermanent
+        )
+        val isConfirmationValid = MonthlyOrderBatchResetPlanner.validateConfirmation(
+            confirmation = candidateConfirmation,
+            selectedMonths = batchPlan.selectedMonths
+        )
+        val monthsDisplay = batchPlan.monthSummaries.joinToString(", ") { it.periodLabel }
+
         AlertDialog(
-            onDismissRequest = { showConfirmDialog = false },
+            onDismissRequest = { if (!isResetting) showConfirmDialog = false },
             containerColor = AppColors.ModalBackground,
             shape = RoundedCornerShape(AppRadius.Modal),
             icon = {
                 Icon(
                     imageVector = Icons.Outlined.Warning,
-                    contentDescription = null,
+                    contentDescription = "Peringatan penghapusan permanen",
                     tint = AppColors.Error
                 )
             },
             title = {
                 Text(
-                    text = "Konfirmasi Reset ${preview.periodLabel}",
+                    text = "Konfirmasi Batch Reset (${batchPlan.selectedMonths.size} Bulan)",
                     style = MaterialTheme.typography.titleLarge,
                     color = AppColors.TextPrimary
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "Tindakan ini akan menghapus permanen data orderan bulan ${preview.periodLabel} dari server Firestore agar beban database berkurang dan tidak dapat dibatalkan.",
+                        text = "Anda akan menghapus permanen koleksi orderan Firestore pada bulan: $monthsDisplay. Tindakan ini tidak dapat dibatalkan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextPrimary
                     )
@@ -342,34 +447,65 @@ fun MonthlyOrderResetCard(
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Data yang dihapus permanen (${preview.totalDocumentsToDelete} dokumen):",
+                                text = "Data yang dihapus permanen (${batchPlan.totalDocumentsToDelete} dokumen • ~${batchPlan.estimatedFirestoreBatches} batch):",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = AppColors.Error,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "• ${preview.targetOrdersCount} Order • ${preview.targetShoesCount} Sepatu • ${preview.targetAssignmentsCount} Tugas Kerja\n" +
-                                    "• ${preview.targetOrderPhotosCount + preview.targetWorkPhotosCount} Metadata Foto • ${preview.targetQcInspectionsCount + preview.targetStageHistoryCount + preview.targetWhatsAppLogsCount} Riwayat QC/Progres/WA" +
+                                text = "• ${batchPlan.totalTargetOrders} Order • ${batchPlan.totalTargetShoes} Sepatu • ${batchPlan.totalTargetAssignments} Tugas Kerja\n" +
+                                    "• ${batchPlan.totalTargetOrderPhotos + batchPlan.totalTargetWorkPhotos} Metadata Foto • ${batchPlan.totalTargetQcInspections + batchPlan.totalTargetStageHistory + batchPlan.totalTargetWhatsAppLogs} Log QC/Progres/WA" +
                                     if (resetOrderSequence) "\n• Nomor urut order direset ke ORD-0001" else "",
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 color = AppColors.Error
                             )
+                            if (batchPlan.monthSummaries.size > 1) {
+                                HorizontalDivider(color = AppColors.Error.copy(alpha = 0.25f))
+                                batchPlan.monthSummaries.forEach { m ->
+                                    Text(
+                                        text = "— ${m.periodLabel}: ${m.targetOrders} order (${m.totalDocumentsToDelete} dok.)",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = AppColors.Error
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
-                        text = "Aman: Data Teknisi, Layanan, Payroll, Upah Teknisi, OPEX, Snapshot Laba Rugi, & Audit Log tetap dipertahankan.",
+                        text = "Aman: Master Layanan, Inventory, Teknisi, Payroll, Upah Teknisi, OPEX, Snapshot Laba Rugi, & Audit Log tetap utuh.",
                         style = MaterialTheme.typography.labelSmall,
                         color = AppColors.Success,
                         fontWeight = FontWeight.Medium
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { acknowledgedPermanent = !acknowledgedPermanent },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = acknowledgedPermanent,
+                            onCheckedChange = { acknowledgedPermanent = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = AppColors.Error,
+                                uncheckedColor = AppColors.TextSecondary
+                            ),
+                            modifier = Modifier.testTag("monthly_reset_ack_checkbox")
+                        )
+                        Text(
+                            text = "Saya mengerti data order bulan terpilih akan dihapus permanen dari Firestore.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.TextPrimary
+                        )
+                    }
                     OutlinedTextField(
                         value = confirmText,
                         onValueChange = { confirmText = it },
-                        label = { Text("Ketik RESET untuk konfirmasi") },
-                        placeholder = { Text("RESET") },
+                        label = { Text("Ketik '${batchPlan.confirmationChallenge}' untuk konfirmasi") },
+                        placeholder = { Text(batchPlan.confirmationChallenge) },
                         singleLine = true,
                         colors = reShoesInputColors(),
                         shape = RoundedCornerShape(AppRadius.Md),
@@ -381,17 +517,19 @@ fun MonthlyOrderResetCard(
             },
             confirmButton = {
                 DestructiveButton(
-                    text = "Eksekusi Reset",
+                    text = "Eksekusi Batch Reset",
                     icon = Icons.Outlined.CleaningServices,
-                    enabled = isTypedMatch && !isResetting,
+                    enabled = isConfirmationValid && !isResetting,
                     onClick = {
                         showConfirmDialog = false
-                        onResetMonthlyOrders(
-                            selectedMonth,
+                        onBatchResetMonthlyOrders(
+                            batchPlan.selectedMonths,
                             includeActiveOrders,
-                            resetOrderSequence
+                            resetOrderSequence,
+                            candidateConfirmation
                         ) {
                             confirmText = ""
+                            acknowledgedPermanent = false
                             includeActiveOrders = false
                             resetOrderSequence = false
                         }
@@ -400,7 +538,10 @@ fun MonthlyOrderResetCard(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
+                TextButton(
+                    enabled = !isResetting,
+                    onClick = { showConfirmDialog = false }
+                ) {
                     Text("Batal", color = AppColors.TextSecondary)
                 }
             }
@@ -409,7 +550,13 @@ fun MonthlyOrderResetCard(
 }
 
 @Composable
-private fun MonthlyImpactSummaryBox(preview: MonthlyOrderResetPreview) {
+private fun MonthlyBatchImpactSummaryBox(plan: MonthlyBatchResetPlan) {
+    val headerLabel = when (plan.monthSummaries.size) {
+        0 -> "Belum ada bulan dipilih"
+        1 -> "Ringkasan ${plan.monthSummaries.first().periodLabel}"
+        else -> "Ringkasan Batch (${plan.monthSummaries.size} Bulan)"
+    }
+
     Surface(
         color = AppColors.SurfaceSecondary,
         shape = RoundedCornerShape(AppRadius.Md),
@@ -426,15 +573,15 @@ private fun MonthlyImpactSummaryBox(preview: MonthlyOrderResetPreview) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Ringkasan ${preview.periodLabel}",
+                    text = headerLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = AppColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${preview.totalDocumentsToDelete} dok. dibersihkan",
+                    text = "${plan.totalDocumentsToDelete} dok. dibersihkan",
                     style = MaterialTheme.typography.labelMedium.tabular(),
-                    color = if (preview.totalDocumentsToDelete > 0) AppColors.Error else AppColors.TextMuted,
+                    color = if (plan.totalDocumentsToDelete > 0) AppColors.Error else AppColors.TextMuted,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -444,27 +591,38 @@ private fun MonthlyImpactSummaryBox(preview: MonthlyOrderResetPreview) {
             ) {
                 ImpactStatCell(
                     label = "Order Target",
-                    value = "${preview.targetOrdersCount}/${preview.totalOrdersInMonth}",
+                    value = "${plan.totalTargetOrders}/${plan.totalOrdersInSelectedMonths}",
                     modifier = Modifier.weight(1f)
                 )
                 ImpactStatCell(
                     label = "Sepatu",
-                    value = "${preview.targetShoesCount}",
+                    value = "${plan.totalTargetShoes}",
                     modifier = Modifier.weight(1f)
                 )
                 ImpactStatCell(
                     label = "Tugas",
-                    value = "${preview.targetAssignmentsCount}",
+                    value = "${plan.totalTargetAssignments}",
                     modifier = Modifier.weight(1f)
                 )
                 ImpactStatCell(
                     label = "Foto & Log",
-                    value = "${preview.targetOrderPhotosCount + preview.targetWorkPhotosCount + preview.targetQcInspectionsCount + preview.targetStageHistoryCount + preview.targetWhatsAppLogsCount}",
+                    value = "${plan.totalTargetOrderPhotos + plan.totalTargetWorkPhotos + plan.totalTargetQcInspections + plan.totalTargetStageHistory + plan.totalTargetWhatsAppLogs}",
                     modifier = Modifier.weight(1f)
                 )
             }
+            if (plan.monthSummaries.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    plan.monthSummaries.forEach { m ->
+                        Text(
+                            text = "• ${m.periodLabel}: ${m.targetOrders}/${m.totalOrders} order • ${m.totalDocumentsToDelete} dok. (${Formatters.formatRupiah(m.totalBillRp)})",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                }
+            }
             Text(
-                text = "Selesai/Arsip: ${preview.completedOrArchivedOrders} • Masih Aktif: ${preview.inProgressOrders} • Nilai Tagihan Target: ${Formatters.formatRupiah(preview.totalBillRpInTarget)}",
+                text = "Nilai Tagihan Target: ${Formatters.formatRupiah(plan.totalBillRpInTarget)} • Estimasi ${plan.estimatedFirestoreBatches} batch Firestore",
                 style = MaterialTheme.typography.labelSmall.tabular(),
                 color = AppColors.TextMuted
             )

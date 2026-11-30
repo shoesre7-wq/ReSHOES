@@ -827,6 +827,9 @@ private fun AuthenticatedReShoesWorkspace(
                                 onResetMonthlyOrders = { periodMonth, includeActive, resetSeq, onDone ->
                                     viewModel.resetMonthlyOrders(periodMonth, includeActive, resetSeq, onDone)
                                 },
+                                onBatchResetMonthlyOrders = { months, includeActive, resetSeq, confirmation, onDone ->
+                                    viewModel.batchResetOrdersByMonth(months, includeActive, resetSeq, confirmation, onDone)
+                                },
                                 onBack = { currentRoute = "dashboard" }
                             )
                             "audit_profile" -> AuditAndProfileScreen(

@@ -67,8 +67,10 @@ import com.example.data.ArchiveBatch
 import com.example.data.ArchiveStatus
 import com.example.data.ImageStorageProvider
 import com.example.data.PinAccount
+import com.example.data.remote.BatchResetConfirmation
 import com.example.data.remote.DrivePingResult
 import com.example.data.remote.GoogleDrivePathPolicy
+import com.example.data.remote.MonthlyBatchResetResult
 import com.example.data.remote.OrderDeletionResult
 import com.example.data.ReportType
 import com.example.ui.ReShoesUiState
@@ -99,6 +101,7 @@ fun ArchiveScreen(
     onApproveReset: (ArchiveBatch) -> Unit,
     onExecuteReset: (ArchiveBatch) -> Unit,
     onResetMonthlyOrders: (String, Boolean, Boolean, (OrderDeletionResult) -> Unit) -> Unit = { _, _, _, _ -> },
+    onBatchResetMonthlyOrders: (List<String>, Boolean, Boolean, BatchResetConfirmation, (MonthlyBatchResetResult) -> Unit) -> Unit = { _, _, _, _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -130,7 +133,8 @@ fun ArchiveScreen(
             item(key = "monthly_order_reset_card") {
                 MonthlyOrderResetCard(
                     uiState = uiState,
-                    onResetMonthlyOrders = onResetMonthlyOrders
+                    onResetMonthlyOrders = onResetMonthlyOrders,
+                    onBatchResetMonthlyOrders = onBatchResetMonthlyOrders
                 )
             }
 

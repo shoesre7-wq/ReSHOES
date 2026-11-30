@@ -291,6 +291,38 @@ class FirestoreOrderMaintenance(
      * deletes them in Firestore-safe <=400 op batches, cleans local private photo files, and writes
      * an immutable audit log entry. Never touches payroll, technician earnings, OPEX, or audit logs.
      */
+    internal suspend fun purgeOrdersByIds(
+        actor: PinAccount,
+        actorUid: String,
+        targetOrderIds: Set<String>,
+        cachedShoes: List<Shoe>,
+        cachedAssignments: List<WorkAssignment>,
+        cachedOrderPhotos: List<OrderPhoto>,
+        cachedWorkPhotos: List<WorkPhoto>,
+        cachedQcInspections: List<QcInspection>,
+        cachedStageHistory: List<StageProgressHistory>,
+        cachedWhatsAppLogs: List<WhatsAppMessageLog>,
+        resetOrderSequence: Boolean,
+        auditAction: String,
+        auditEntityId: String,
+        auditSummaryBuilder: (OrderDeletionResult) -> String
+    ): OrderDeletionResult = purgeOrdersInternal(
+        actor = actor,
+        actorUid = actorUid,
+        targetOrderIds = targetOrderIds,
+        cachedShoes = cachedShoes,
+        cachedAssignments = cachedAssignments,
+        cachedOrderPhotos = cachedOrderPhotos,
+        cachedWorkPhotos = cachedWorkPhotos,
+        cachedQcInspections = cachedQcInspections,
+        cachedStageHistory = cachedStageHistory,
+        cachedWhatsAppLogs = cachedWhatsAppLogs,
+        resetOrderSequence = resetOrderSequence,
+        auditAction = auditAction,
+        auditEntityId = auditEntityId,
+        auditSummaryBuilder = auditSummaryBuilder
+    )
+
     private suspend fun purgeOrdersInternal(
         actor: PinAccount,
         actorUid: String,

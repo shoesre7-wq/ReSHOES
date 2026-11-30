@@ -55,6 +55,7 @@ import com.example.data.WhatsAppMessageLog
 import com.example.data.WhatsAppTemplate
 import com.example.data.WorkAssignment
 import com.example.data.WorkPhoto
+import com.example.data.remote.BatchResetConfirmation
 import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.CreatedOrderResult
@@ -66,6 +67,8 @@ import com.example.data.remote.FirestoreManagementWrites
 import com.example.data.remote.FirestoreOperationalWrites
 import com.example.data.remote.FirestoreOrderMaintenance
 import com.example.data.remote.ImageUploadQueueState
+import com.example.data.remote.MonthlyBatchResetResult
+import com.example.data.remote.MonthlyOrderBatchResetUtility
 import com.example.data.remote.MutationIdempotencyGuard
 import com.example.data.remote.OrderDeletionResult
 import com.example.data.remote.OrderPhotoUploadTask
@@ -328,6 +331,7 @@ class ReShoesViewModel(
     private val mgmtWrites = FirestoreManagementWrites(cloudRepo, financeRepo)
     private val catalogInvWrites = FirestoreInventoryAndCatalogWrites(cloudRepo)
     private val orderMaintenance = FirestoreOrderMaintenance(cloudRepo)
+    private val monthlyBatchResetUtility = MonthlyOrderBatchResetUtility(cloudRepo, orderMaintenance)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
     private val imageStorageManager = FirebaseImageStorageManager(
         context = appContext,
@@ -1481,6 +1485,49 @@ class ReShoesViewModel(
                 cachedStageHistory = s.stageProgressHistory,
                 cachedWhatsAppLogs = s.whatsAppMessageLogs
             ).onSuccess { deletionResult = it }
+        }
+    }
+
+    fun batchResetOrdersByMonth(
+        selectedMonths: List<String>,
+        includeActiveOrders: Boolean,
+        resetOrderSequence: Boolean,
+        confirmation: BatchResetConfirmation,
+        onSuccess: (MonthlyBatchResetResult) -> Unit = {}
+    ) {
+        val actor = requireActor() ?: return
+        val s = _uiState.value
+        val keySuffix = selectedMonths.sorted().joinToString("_").take(48)
+        var batchResult: MonthlyBatchResetResult? = null
+        launchCloudAction(
+            mutationKey = "monthly_batch_reset_$keySuffix",
+            successMsg = {
+                val res = batchResult
+                if (res != null) {
+                    onSuccess(res)
+                    val seqNote = if (res.deletionResult.sequenceReset) " Nomor urut direset ke ORD-0001." else ""
+                    val monthSummary = res.resetMonths.joinToString(", ") { Formatters.formatPeriodMonthLabel(it) }
+                    "Batch reset (${res.resetMonths.size} bulan: $monthSummary) selesai: ${res.deletionResult.deletedOrders} order (${res.deletionResult.totalDocumentsDeleted} dokumen) dihapus.$seqNote"
+                } else {
+                    "Batch reset bulanan selesai."
+                }
+            }
+        ) {
+            monthlyBatchResetUtility.batchResetOrdersByMonth(
+                actor = actor,
+                selectedMonths = selectedMonths,
+                includeActiveOrders = includeActiveOrders,
+                resetOrderSequence = resetOrderSequence,
+                confirmation = confirmation,
+                cachedOrders = s.orders,
+                cachedShoes = s.shoes,
+                cachedAssignments = s.assignments,
+                cachedOrderPhotos = s.orderPhotos,
+                cachedWorkPhotos = s.photos,
+                cachedQcInspections = s.qcInspections,
+                cachedStageHistory = s.stageProgressHistory,
+                cachedWhatsAppLogs = s.whatsAppMessageLogs
+            ).onSuccess { batchResult = it }
         }
     }
 
